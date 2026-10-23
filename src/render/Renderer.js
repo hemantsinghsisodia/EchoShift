@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { isTouchDevice } from '../core/device.js';
 import { pixelRatioFor, resolveTier } from './Quality.js';
 import { PostFX, TONE_EXPOSURE } from './PostFX.js';
+import { LabEnvironment } from './LabEnvironment.js';
 
 export const FOG_COLOR = 0x05060d;
 
@@ -26,10 +26,13 @@ export class Renderer {
     this.scene.background = new THREE.Color(FOG_COLOR);
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, 0.03);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.3;
-    pmrem.dispose();
+    // Shadow maps exist only on tiers that ask for them. PCFSoftShadowMap was removed in three r184+;
+    // PCFShadowMap is the soft (Vogel-disk filtered) variant, softened further by light.shadow.radius.
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.enabled = tier.shadows.count > 0;
+
+    // Reflection environment: baked per room from the room's accent colour (see setRoomAccent).
+    this.labEnv = new LabEnvironment(this.renderer, this.scene);
 
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 160);
     this.camera.rotation.order = 'YXZ';
@@ -61,9 +64,23 @@ export class Renderer {
     this.post.setSize(window.innerWidth, window.innerHeight);
   }
 
-  /** Ease the colour grade toward a room's accent colour. */
+  /** Ease the colour grade toward a room's accent colour and re-bake the reflection environment for it. */
   setRoomAccent(color) {
     this.post.setRoomAccent(color);
+    this.labEnv.setAccent(color);
+  }
+
+  /**
+   * Turn shadow rendering on/off (a live tier change). The shadowMap flag is baked into every
+   * shader, so materials are flagged for a lazy recompile when it flips.
+   */
+  setShadows(enabled) {
+    if (this.renderer.shadowMap.enabled === enabled) return;
+    this.renderer.shadowMap.enabled = enabled;
+    this.scene.traverse((o) => {
+      if (!o.material) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true;
+    });
   }
 
   /** Start/stop the GPU corruption glitch. Returns false on Low, where the CSS filter is used instead. */

@@ -297,11 +297,12 @@ export class Game {
     this.applyTier(resolveTier(setting, { touch: isTouchDevice() }).name);
   }
 
-  /** Live-apply a tier by name (pixel ratio, post-processing chain). Textures and decor wait for a reload. */
+  /** Live-apply a tier by name (pixel ratio, post-processing chain, shadows up to the boot-time light pool). Textures and decor wait for a reload. */
   applyTier(name) {
     this.tier = resolveTier(name);
     this.adaptive.setTier(this.tier.name);
     this.renderer.applyTier(this.tier);
+    this.view.applyTier(this.tier);
   }
 
   updateDebug(dt) {

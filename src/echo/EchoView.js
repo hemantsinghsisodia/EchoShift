@@ -56,6 +56,8 @@ export class EchoView {
     this.clipName = null;
     this.previewSample = null;
 
+    // Body meshes that cast a shadow once the hologram has fully materialised (see update()).
+    this.casters = [];
     this.fx = new EchoFx(this.group, hue, this.quality, this.preview);
     if (!this.buildRig()) this.buildProcedural();
 
@@ -123,8 +125,7 @@ export class EchoView {
       if (mesh.geometry.getAttribute('color')) hasSuitColor = true;
       mesh.material = this.mat;
       mesh.frustumCulled = false;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
+      this.casters.push(mesh);
       const shell = new THREE.SkinnedMesh(mesh.geometry, this.outline);
       shell.bind(mesh.skeleton, mesh.bindMatrix);
       shell.position.copy(mesh.position);
@@ -206,12 +207,14 @@ export class EchoView {
       this.arms.push(arm);
       this.body.add(leg, arm);
     }
+    this.casters.push(torso, skull, ...this.legs.map((l) => l.children[0]), ...this.arms.map((a) => a.children[0]));
     this.body.add(torso, torsoOut, this.head);
   }
 
   ensureAvatar() {
     if (this.rig || !echoModelReady()) return false;
     this.body.clear();
+    this.casters = [];
     this.legs = null;
     this.arms = null;
     this.head = null;
@@ -384,6 +387,9 @@ export class EchoView {
     this.outline.uniforms.uTime.value = this.localTime;
     this.outline.uniforms.uColor.value.copy(this.outlineBase).lerp(this.outlineIce, this.frozenK);
     this.outline.uniforms.uOpacity.value = 0.55 * dissolve * (0.85 + 0.15 * Math.sin(time * 17 + e.serial));
+    // Cast a shadow only when solid, never from the timeline preview ghost. A no-op when shadows are off.
+    const casts = !this.preview && dissolve >= 0.98;
+    for (const c of this.casters) c.castShadow = casts;
     this.visorMat.opacity = dissolve;
     if (this.rigVisorMat) this.rigVisorMat.opacity = dissolve;
     this.ringMat.opacity = dissolve * (0.6 + 0.4 * Math.sin(time * 4));

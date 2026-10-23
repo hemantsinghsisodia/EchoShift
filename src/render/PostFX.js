@@ -55,7 +55,12 @@ class SceneNormalPass extends NormalPass {
         hidden.push(o);
       }
     });
+    // The main RenderPass already drew this frame's shadow maps; don't redraw them for the override-material pass.
+    const shadowMap = renderer.shadowMap;
+    const autoUpdate = shadowMap.autoUpdate;
+    shadowMap.autoUpdate = false;
     super.render(renderer, inputBuffer, outputBuffer, deltaTime, stencilTest);
+    shadowMap.autoUpdate = autoUpdate;
     for (const o of hidden) o.visible = true;
     hidden.length = 0;
   }

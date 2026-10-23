@@ -406,6 +406,8 @@ export function buildDecor(gltf, rooms, quality = 'high') {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     group.add(mesh);
   }
 
@@ -442,6 +444,8 @@ export function buildDecor(gltf, rooms, quality = 'high') {
       if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
       fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       fans.computeBoundingSphere();
+      fans.castShadow = true;
+      fans.receiveShadow = true;
       group.add(fans);
     }
   }

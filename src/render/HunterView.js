@@ -9,6 +9,8 @@ export class HunterView {
     this.body = new THREE.Mesh(geos.octa, mats.metalDark);
     this.body.scale.set(0.85, 1.2, 0.85);
     this.body.position.y = 1.05;
+    this.body.castShadow = true;
+    this.body.receiveShadow = true;
     this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.red).multiplyScalar(3) });
     this.eye = new THREE.Mesh(geos.sphere, this.eyeMat);
     this.eye.scale.setScalar(0.12);

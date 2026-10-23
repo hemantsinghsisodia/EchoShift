@@ -6,8 +6,9 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
 
 /**
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
- * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx and bloom; shadows,
- * godRays and planarFloor are declared for later phases. Low/Medium use SMAA instead of MSAA.
+ * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx and bloom; LightRig consumes
+ * shadows (the spot pool is sized once at boot); godRays and planarFloor are declared for later
+ * phases. Low/Medium use SMAA instead of MSAA.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
 export const TIERS = Object.freeze({

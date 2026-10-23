@@ -29,7 +29,7 @@ export class SceneView {
 
     this.lab = buildLabGeometry(sim, this.mats, this.geos);
     this.scene.add(this.lab.group);
-    this.lightRig = new LightRig(this.scene);
+    this.lightRig = new LightRig(this.scene, renderer.tier);
     const nodeCones = createNodeConeMaterials();
     const ctx = { mats: this.mats, geos: this.geos, ...nodeCones };
 
@@ -150,6 +150,11 @@ export class SceneView {
       this.clearEchoViews();
     });
     bus.on('room:reset', () => this.clearEchoViews());
+  }
+
+  /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only). */
+  applyTier(tier) {
+    this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
   }
 
   distToPlayer(p) {

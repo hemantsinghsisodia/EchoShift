@@ -135,11 +135,11 @@ export function glow(hex, intensity = 3, opts = {}) {
 
 export function createMaterials() {
   const m = {
-    floor: applyPanels(new THREE.MeshStandardMaterial({ color: 0x1c2130, metalness: 0.85, roughness: 0.34, envMapIntensity: 0.9 }), 2, 2, 0.7),
-    wall: applyPanels(new THREE.MeshStandardMaterial({ color: 0x2a3042, metalness: 0.75, roughness: 0.45, envMapIntensity: 0.7 }), 1.6, 1.2, 0.55),
+    floor: applyPanels(new THREE.MeshStandardMaterial({ color: 0x343c54, metalness: 0.4, roughness: 0.36, envMapIntensity: 0.9 }), 2, 2, 0.7),
+    wall: applyPanels(new THREE.MeshStandardMaterial({ color: 0x2e364a, metalness: 0.6, roughness: 0.45, envMapIntensity: 0.7 }), 1.6, 1.2, 0.55),
     ceiling: applyPanels(new THREE.MeshStandardMaterial({ color: 0x12151e, metalness: 0.6, roughness: 0.6, envMapIntensity: 0.4 }), 2, 2, 0.5),
-    block: applyPanels(new THREE.MeshStandardMaterial({ color: 0x343b52, metalness: 0.8, roughness: 0.35, envMapIntensity: 0.9 }), 1, 0.9, 0.6),
-    door: applyPanels(new THREE.MeshStandardMaterial({ color: 0x3a4258, metalness: 0.9, roughness: 0.3, envMapIntensity: 1.0 }), 0.6, 0.8, 0.5),
+    block: applyPanels(new THREE.MeshStandardMaterial({ color: 0x343b52, metalness: 0.62, roughness: 0.35, envMapIntensity: 0.9 }), 1, 0.9, 0.6),
+    door: applyPanels(new THREE.MeshStandardMaterial({ color: 0x3a4258, metalness: 0.8, roughness: 0.3, envMapIntensity: 1.0 }), 0.6, 0.8, 0.5),
     metal: new THREE.MeshStandardMaterial({ color: 0x3b4256, metalness: 0.9, roughness: 0.3, envMapIntensity: 1.0 }),
     metalDark: new THREE.MeshStandardMaterial({ color: 0x151923, metalness: 0.8, roughness: 0.45, envMapIntensity: 0.7 }),
     pitFloor: new THREE.MeshBasicMaterial({ color: 0x050208 }),

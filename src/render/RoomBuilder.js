@@ -243,6 +243,10 @@ export function buildLabGeometry(sim, mats, geos) {
     meshes.glass = glass.build(geos.box, mats.glass);
     meshes.glass.renderOrder = 4;
   }
+  // Floors only receive; walls and blocks also cast. Ceilings, neon, fixtures and glass stay out of the shadow pass.
+  meshes.floors.receiveShadow = true;
+  meshes.walls.castShadow = meshes.walls.receiveShadow = true;
+  meshes.blocks.castShadow = meshes.blocks.receiveShadow = true;
   for (const m of Object.values(meshes)) group.add(m);
   return { group, roomInfo, meshes, pitMat, coneMats };
 }

@@ -436,7 +436,7 @@ class WireView {
   }
 }
 
-export function createObjectView(obj, ctx) {
+function buildView(obj, ctx) {
   if (obj instanceof PressurePlate) return new PlateView(obj, ctx);
   if (obj instanceof Switch || obj instanceof TimedButton) return new ConsoleView(obj, ctx);
   if (obj instanceof Door) return new DoorView(obj, ctx);
@@ -445,6 +445,21 @@ export function createObjectView(obj, ctx) {
   if (obj instanceof EnergyNode) return new NodeView(obj, ctx);
   if (obj instanceof EchoFurnace) return new FurnaceView(obj, ctx);
   return null;
+}
+
+/** Solid lit metal parts cast and receive shadows; unlit glow materials (MeshBasic/shader) never do. */
+export function createObjectView(obj, ctx) {
+  const view = buildView(obj, ctx);
+  if (!view) return null;
+  const { metal, metalDark, block, door } = ctx.mats;
+  const solid = new Set([metal, metalDark, block, door]);
+  view.group.traverse((o) => {
+    if (o.isMesh && solid.has(o.material)) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return view;
 }
 
 export function createWireView(room, ctx) {

@@ -13,7 +13,8 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
  * `planarFloor` (Ultra, live) adds the mirrored half-res floor reflection (see FloorReflector).
  * Every tier ends the chain with SMAA after tone mapping (`smaaPreset` picks its quality): MSAA resolves the HDR
  * buffer before tone mapping, so bright neon edges (>1) clip back to hard stairs and only a post-tonemap pass
- * smooths them. High/Ultra add MSAA on top for geometry edges.
+ * smooths them. No tier uses MSAA any more (`msaaSamples` stays a knob): on an integrated GPU 4x MSAA on the
+ * half-float HDR buffer cost 9-13 ms/frame at 1920x912 for almost no visible gain over SMAA.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
 export const TIERS = Object.freeze({
@@ -64,7 +65,7 @@ export const TIERS = Object.freeze({
     legacy: 'high',
     pixelRatioCap: 1.5,
     touchPixelRatioCap: 1.75,
-    msaaSamples: 4,
+    msaaSamples: 0,
     smaa: true,
     smaaPreset: 'high',
     bloom: Object.freeze({ resolutionScale: 1, levels: 5 }),
@@ -85,7 +86,7 @@ export const TIERS = Object.freeze({
     legacy: 'high',
     pixelRatioCap: 2,
     touchPixelRatioCap: 1.75,
-    msaaSamples: 4,
+    msaaSamples: 0,
     smaa: true,
     smaaPreset: 'ultra',
     bloom: Object.freeze({ resolutionScale: 1, levels: 6 }),

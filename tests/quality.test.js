@@ -34,7 +34,7 @@ describe('tier presets', () => {
     const high = TIERS.high;
     expect(high.legacy).toBe('high');
     expect(high.pixelRatioCap).toBe(1.5);
-    expect(high.msaaSamples).toBe(4);
+    expect(high.msaaSamples).toBe(0);
     expect(high.bloom.resolutionScale).toBe(1);
     expect(high.textureSize).toBe('1k');
     expect(high.decorDensity).toBe(1);
@@ -76,10 +76,11 @@ describe('tier presets', () => {
     expect(TIERS.ultra.transmission).toBe(true);
   });
 
-  it('uses SMAA on every tier (post-tone-map AA) and adds MSAA on High+', () => {
-    for (const name of TIER_ORDER) expect(TIERS[name].smaa).toBe(true);
-    for (const name of ['low', 'medium']) expect(TIERS[name].msaaSamples).toBe(0);
-    for (const name of ['high', 'ultra']) expect(TIERS[name].msaaSamples).toBe(4);
+  it('uses SMAA on every tier (post-tone-map AA) and no MSAA (too costly on the HDR buffer)', () => {
+    for (const name of TIER_ORDER) {
+      expect(TIERS[name].smaa).toBe(true);
+      expect(TIERS[name].msaaSamples).toBe(0);
+    }
   });
 
   it('scales the SMAA preset with the tier', () => {

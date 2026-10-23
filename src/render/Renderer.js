@@ -5,6 +5,7 @@ import { PostFX, TONE_EXPOSURE } from './PostFX.js';
 import { LabEnvironment } from './LabEnvironment.js';
 import { HeightFog } from './HeightFog.js';
 import { FloorReflector, NO_REFLECTION_LAYER } from './FloorReflector.js';
+import { setLineViewHeight } from './LineWiden.js';
 
 export const FOG_COLOR = 0x05060d;
 
@@ -39,6 +40,7 @@ export class Renderer {
     // Reflection environment: baked per room from the room's accent colour (see setRoomAccent).
     this.labEnv = new LabEnvironment(this.renderer, this.scene);
 
+    this.drawSize = new THREE.Vector2();
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 160);
     this.camera.rotation.order = 'YXZ';
     // Objects on this layer (floors, light cones, particles) are skipped by the floor reflection's mirrored camera.
@@ -157,6 +159,8 @@ export class Renderer {
 
   render(dt = 1 / 60) {
     this.floorReflector.render(this.renderer, this.scene, this.camera);
+    // Thin neon/conduit lines widen to ~1 px of the buffer they are drawn into: the (full-size) main scene pass from here on.
+    setLineViewHeight(this.renderer.getDrawingBufferSize(this.drawSize).y);
     this.post.render(dt);
   }
 

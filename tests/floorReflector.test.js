@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { FloorReflector, REFLECTION_SCALE, applyFloorReflection, reflectionSize } from '../src/render/FloorReflector.js';
 import { createMaterials } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
+import { GROOVE_SOFT_PX, GROOVE_SHARP_PX } from '../src/render/LineWiden.js';
 
 const mainCamera = () => {
   const cam = new THREE.PerspectiveCamera(75, 4 / 3, 0.05, 160);
@@ -124,5 +125,67 @@ describe('floor reflection shader patch', () => {
     expect(hook).toBeGreaterThan(0);
     expect(hook).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
     expect(mats.floor.customProgramCacheKey()).toContain('floorRefl');
+  });
+
+  it('fades panel grooves toward flat as they narrow, for lighting and for the mirror distortion', () => {
+    // A groove a pixel or two wide glints on some pixels and not others, and bent into the mirror lookup by a sharp
+    // 0.11 * normal.xy it makes the reflection sample jump between unrelated parts of the mirror image: dashes that crawl.
+    // Both therefore read a normal blended toward a footprint-blurred one by the groove's width on screen.
+    const mats = createMaterials(TIERS.ultra);
+    mats.floor.userData.surfaceMaps = { albedo: null, normal: null, orm: null, emissive: null };
+    applyFloorReflection(mats.floor, new FloorReflector());
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mats.floor.onBeforeCompile(shader, null);
+    const src = shader.fragmentShader;
+    expect(mats.floor.defines.LAB_REFL_TILT).toBeDefined();
+    expect(src).toContain('labReflTilt');
+    expect(src).not.toContain('(normal - nonPerturbedNormal).xy * 0.11');
+    expect(src).toMatch(/ruv \+= labReflTilt/);
+    // The soft normal feeds `normal` itself (lighting), only on materials that opted in, and the groove thresholds are
+    // the same numbers the unit-tested helper uses.
+    const block = src.slice(src.indexOf('#ifdef LAB_REFL_TILT'), src.indexOf('#endif', src.indexOf('#ifdef LAB_REFL_TILT')));
+    expect(block).toContain('textureGrad(uSurfNormal, tuvN, nGx * LAB_TILT_BLUR');
+    expect(block).toMatch(/normal = normalize\(mat3\(viewMatrix\)/);
+    expect(src).toContain(`#define LAB_GROOVE_SOFT_PX ${GROOVE_SOFT_PX.toFixed(2)}`);
+    expect(src).toContain(`#define LAB_GROOVE_SHARP_PX ${GROOVE_SHARP_PX.toFixed(2)}`);
+  });
+
+  it('lets the lowest tier skip the groove fade (and keys its program differently)', () => {
+    const on = createMaterials(TIERS.ultra);
+    const off = createMaterials(TIERS.low);
+    applyFloorReflection(on.floor, new FloorReflector());
+    applyFloorReflection(off.floor, new FloorReflector(), { softGrooves: false });
+    expect(on.floor.defines.LAB_REFL_TILT).toBeDefined();
+    expect(off.floor.defines?.LAB_REFL_TILT).toBeUndefined();
+    expect(on.floor.customProgramCacheKey()).not.toBe(off.floor.customProgramCacheKey());
+  });
+
+  it('does not sample the soft normal on materials that did not opt in (walls, ceilings, blocks)', () => {
+    const mats = createMaterials(TIERS.ultra);
+    mats.wall.userData.surfaceMaps = { albedo: null, normal: null, orm: null, emissive: null };
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mats.wall.onBeforeCompile(shader, null);
+    expect(mats.wall.defines?.LAB_REFL_TILT).toBeUndefined();
+    expect(shader.fragmentShader).toContain('#ifdef LAB_REFL_TILT');
+  });
+
+  it('still compiles the reflection on a flat (no surface maps) floor, with no tilt', () => {
+    const mats = createMaterials(TIERS.ultra);
+    applyFloorReflection(mats.floor, new FloorReflector());
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mats.floor.onBeforeCompile(shader, null);
+    expect(shader.fragmentShader).toMatch(/vec2 labReflTilt = vec2\(0\.0\)/);
   });
 });

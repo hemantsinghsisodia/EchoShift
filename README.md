@@ -48,12 +48,13 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 | Low | The mobile default. SMAA, half-res bloom, 512px textures, thinner decor, no ambient occlusion, shadows or atmosphere, and a CSS filter for corruption glitches. |
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
 | High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
-| Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map. |
+| Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
 | Auto | Starts on Low for touch devices and High for everything else, then watches the frame rate and steps down one tier at a time (never back up) when it stays under 50 fps. Stepping down from Ultra switches the floor reflection off. |
 
 Notes:
 
 - Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
+- Thin glowing strips (neon trims, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so with SMAA as the only anti-aliasing they fade out with distance instead of breaking into dashes.
 - All lit surfaces share a baked, per-room environment map for reflections; the floor, walls and props are dark so the neon emissives (which are HDR and drive the bloom) carry the colour.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
 
@@ -118,7 +119,7 @@ src/
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, FloorReflector (Ultra planar reflection), EnergyMaterials, EchoModel (rigged character), RoomBuilder (instanced geometry), ObjectViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), RoomBuilder (instanced geometry), ObjectViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
   ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks

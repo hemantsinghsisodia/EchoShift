@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setLineViewHeight } from './LineWiden.js';
 
 /**
  * Layer for objects that must not appear in the floor reflection: the floor itself (it is the
@@ -151,6 +152,8 @@ export class FloorReflector {
     renderer.setRenderTarget(this.target);
     renderer.state.buffers.depth.setMask(true);
     renderer.clear();
+    // The mirrored view has half-size pixels' worth of detail: widen thin lines to ~1 px of *this* buffer.
+    setLineViewHeight(this.target.height);
     renderer.render(scene, this.camera);
     renderer.shadowMap.autoUpdate = prevShadow;
     renderer.setRenderTarget(prevTarget);
@@ -165,11 +168,15 @@ export class FloorReflector {
 /**
  * Patch a (panel-patched) floor material so it blends the planar reflection into its shading by
  * fresnel and roughness, blurred through the buffer's mips and nudged by the normal map. Safe to
- * call on any tier: with `uReflOn` 0 the branch is skipped and no texture is read.
+ * call on any tier: with `uReflOn` 0 the branch is skipped and no texture is read. `softGrooves` (default on)
+ * also fades the panel grooves toward flat as they narrow below a few pixels (see REFL_TILT_DECL in Materials.js).
  */
-export function applyFloorReflection(material, reflector) {
+export function applyFloorReflection(material, reflector, { softGrooves = true } = {}) {
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey?.bind(material);
+  // Opts the panel patch into fading panel grooves toward flat as they narrow (one extra normal-map fetch per floor pixel; the
+  // lowest tier skips it). The mirror distortion reads the same softened normal.
+  if (softGrooves) material.defines = { ...material.defines, LAB_REFL_TILT: 1 };
   material.onBeforeCompile = (shader, renderer) => {
     previous?.(shader, renderer);
     Object.assign(shader.uniforms, reflector.uniforms);
@@ -187,8 +194,9 @@ export function applyFloorReflection(material, reflector) {
         `if (uReflOn > 0.5) {
           vec4 rp = uReflMat * vec4(vWPos, 1.0);
           vec2 ruv = rp.xy / max(rp.w, 1e-4);
-          // Normal-map ripples bend the mirror image; clearcoat-style polish keeps most of it sharp.
-          ruv += (normal - nonPerturbedNormal).xy * 0.11;
+          // Normal-map ripples bend the mirror image (a footprint-blurred tilt, see REFL_TILT_DECL in Materials.js);
+          // clearcoat-style polish keeps most of it sharp.
+          ruv += labReflTilt * 0.11;
           float NoV = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
           float fres = 0.1 + 0.9 * pow(1.0 - NoV, 4.0);
           float gloss = 1.0 - smoothstep(0.25, 0.85, roughnessFactor);
@@ -199,7 +207,7 @@ export function applyFloorReflection(material, reflector) {
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl`;
+  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl3${softGrooves ? 's' : ''}`;
   material.needsUpdate = true;
   return material;
 }

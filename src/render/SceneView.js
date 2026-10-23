@@ -32,7 +32,8 @@ export class SceneView {
     this.scene = renderer.scene;
     this.camera = renderer.camera;
     this.mats = createMaterials(renderer.tier);
-    applyFloorReflection(this.mats.floor, renderer.floorReflector);
+    // The groove fade costs one extra normal-map fetch per floor pixel; the lowest tier (mobile) skips it.
+    applyFloorReflection(this.mats.floor, renderer.floorReflector, { softGrooves: renderer.tier.name !== 'low' });
     renderer.labEnv.bind(Object.values(this.mats).filter((m) => m.isMeshStandardMaterial));
     this.geos = createGeometries();
 

@@ -13,11 +13,9 @@ import {
   SMAAEffect,
   SMAAPreset,
   SSAOEffect,
-  ToneMappingEffect,
-  ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
-import { AccentGradeEffect, LensDirtEffect, LensEffect, createDirtTexture, createGradeLut } from './PostEffects.js';
+import { AccentGradeEffect, LensDirtEffect, LensEffect, NeonToneMapEffect, createDirtTexture, createGradeLut } from './PostEffects.js';
 import { setConeLook, setConeResolution } from './LightCones.js';
 
 /**
@@ -25,8 +23,22 @@ import { setConeLook, setConeResolution } from './LightCones.js';
  * and desaturates the blue neon (hazy, less contrast); ACES keeps deep blacks and punchy colour,
  * like the pre-PostFX look. Exposure is tuned so mid-tones match the old frame brightness.
  */
-export const TONE_MODE = ToneMappingMode.ACES_FILMIC;
 export const TONE_EXPOSURE = 1.2;
+/** How much of the hue-keeping tone curve is blended over plain ACES (see NeonToneMapEffect). */
+export const TONE_KEEP = 0.8;
+
+/**
+ * Bloom picks its bright pixels by the *strongest colour channel* instead of Rec.709 luminance.
+ * Saturated neon has a low luminance (a pure blue or red at HDR 2.0 is only ~0.4) and would never
+ * clear the threshold, so lasers, plates and the blue trims did not glow at all; max-channel makes
+ * every hue bloom evenly while dim lit surfaces (all channels < 1) stay out of it.
+ */
+export const BLOOM_THRESHOLD = 1;
+export function useValueThreshold(bloom) {
+  const material = bloom.luminanceMaterial;
+  material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b));');
+  material.needsUpdate = true;
+}
 
 /** Seconds-scale smoothing for the room accent tint: ~98% of the way after one second. */
 const ACCENT_RATE = 4;
@@ -113,6 +125,9 @@ export class PostFX {
     this.accent = new THREE.Color(1, 1, 1);
     this.accentTarget = new THREE.Color(1, 1, 1);
     this.accentSet = false;
+    this.toneFx = null;
+    this.exposure = 1;
+    this.exposureTarget = 1;
     this.lens = null;
     this.accentFx = null;
     this.corruptOn = false;
@@ -184,13 +199,15 @@ export class PostFX {
 
     const bloom = new BloomEffect({
       mipmapBlur: true,
-      luminanceThreshold: 0.85,
-      luminanceSmoothing: 0.1,
-      intensity: 1.3,
+      luminanceThreshold: BLOOM_THRESHOLD,
+      luminanceSmoothing: 0.35,
+      intensity: 1.55,
       radius: 0.85,
       levels: tier.bloom.levels,
       resolutionScale: tier.bloom.resolutionScale,
     });
+    useValueThreshold(bloom);
+    this.bloom = bloom;
     effects.push(bloom);
 
     this.godRays = null;
@@ -216,7 +233,8 @@ export class PostFX {
       effects.push(new LensDirtEffect(bloom.texture, this.dirt));
     }
 
-    effects.push(new ToneMappingEffect({ mode: TONE_MODE }));
+    this.toneFx = new NeonToneMapEffect({ exposure: TONE_EXPOSURE * this.exposure, keep: TONE_KEEP });
+    effects.push(this.toneFx);
     effects.push(new LUT3DEffect(this.lut));
     this.accentFx = new AccentGradeEffect();
     this.accentFx.tint.copy(this.accent);
@@ -285,6 +303,11 @@ export class PostFX {
     }
   }
 
+  /** Ease the exposure to `multiplier` x the base exposure (the bright escape chamber runs hotter than a puzzle room). */
+  setExposureBoost(multiplier) {
+    this.exposureTarget = multiplier;
+  }
+
   /** Start or stop the corruption glitch. Returns false when the GPU effect is unavailable (Low). */
   setCorrupt(on) {
     this.corruptOn = on;
@@ -296,6 +319,8 @@ export class PostFX {
   render(dt) {
     this.accent.lerp(this.accentTarget, 1 - Math.exp(-ACCENT_RATE * dt));
     if (this.accentFx) this.accentFx.tint.copy(this.accent);
+    this.exposure += (this.exposureTarget - this.exposure) * (1 - Math.exp(-ACCENT_RATE * dt));
+    if (this.toneFx) this.toneFx.uniforms.get('uExposure').value = TONE_EXPOSURE * this.exposure;
     const rays = this.godRays;
     if (rays) {
       if (this.godRayWant !== this.godRayMesh && this.godRayLevel < 0.01) {

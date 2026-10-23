@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest';
+import { SPARK_RATE, sparkBudget } from '../src/render/LaserSparks.js';
+import { createDoorSweepMaterial, createEnergyMaterial, createEnergyMaterials, doorSweepAmount, energyShared } from '../src/render/EnergyMaterials.js';
+import { COLORS } from '../src/core/config.js';
+
+describe('door sweep', () => {
+  it('is invisible while the door rests and peaks mid-travel', () => {
+    expect(doorSweepAmount(0)).toBe(0);
+    expect(doorSweepAmount(1)).toBe(0);
+    expect(doorSweepAmount(0.5)).toBeCloseTo(1, 10);
+    expect(doorSweepAmount(0.25)).toBeGreaterThan(0.5);
+    expect(doorSweepAmount(-3)).toBe(0);
+    expect(doorSweepAmount(7)).toBe(0);
+  });
+
+  it('builds an additive, depth-write-free sweep material driven by progress and amount', () => {
+    const m = createDoorSweepMaterial(COLORS.cyan);
+    expect(m.transparent).toBe(true);
+    expect(m.depthWrite).toBe(false);
+    expect(m.uniforms.uProgress.value).toBe(0);
+    expect(m.uniforms.uAmount.value).toBe(0);
+  });
+});
+
+describe('laser sparks', () => {
+  it('spawns a whole number of sparks and carries the remainder', () => {
+    let accum = 0;
+    let total = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = sparkBudget(accum, 1 / 60);
+      accum = r.accum;
+      total += r.count;
+    }
+    expect(total).toBe(SPARK_RATE);
+    expect(accum).toBeLessThan(1);
+  });
+
+  it('caps a long stall so a hitch never dumps a burst of sparks', () => {
+    const r = sparkBudget(0, 5);
+    expect(r.count).toBeLessThanOrEqual(Math.ceil(0.1 * SPARK_RATE));
+    expect(sparkBudget(0.5, -1).count).toBe(0);
+  });
+});
+
+describe('energy materials', () => {
+  it('cores are opaque and flames are additive soft columns', () => {
+    const core = createEnergyMaterial(COLORS.red, { kind: 'core' });
+    const flame = createEnergyMaterial(COLORS.red, { kind: 'flame' });
+    expect(core.transparent).toBe(false);
+    expect(core.depthWrite).toBe(true);
+    expect(flame.transparent).toBe(true);
+    expect(flame.depthWrite).toBe(false);
+    expect(core.uniforms.uTime).toBe(flame.uniforms.uTime);
+  });
+
+  it('shares one lab-power uniform so a blackout dims every energy material', () => {
+    const core = createEnergyMaterial(COLORS.red, { kind: 'core' });
+    const flame = createEnergyMaterial(COLORS.green, { kind: 'flame' });
+    expect(energyShared.uPower.value).toBe(1);
+    expect(core.uniforms.uPower).toBe(energyShared.uPower);
+    expect(flame.uniforms.uPower).toBe(energyShared.uPower);
+  });
+
+  it('exposes a core and a flame per state colour, all HDR hot (above the bloom threshold)', () => {
+    const set = createEnergyMaterials(COLORS);
+    expect(Object.keys(set).sort()).toEqual(['blue', 'green', 'red', 'white']);
+    for (const pair of Object.values(set)) {
+      expect(pair.core.uniforms.uHot.value).toBeGreaterThan(2);
+      expect(pair.flame.uniforms.uHot.value).toBeGreaterThan(2);
+    }
+  });
+});

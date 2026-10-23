@@ -1,0 +1,128 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { FloorReflector, REFLECTION_SCALE, applyFloorReflection, reflectionSize } from '../src/render/FloorReflector.js';
+import { createMaterials } from '../src/render/Materials.js';
+import { TIERS } from '../src/render/Quality.js';
+
+const mainCamera = () => {
+  const cam = new THREE.PerspectiveCamera(75, 4 / 3, 0.05, 160);
+  cam.position.set(1, 1.7, 3);
+  cam.lookAt(0, 0.4, -6);
+  cam.updateMatrixWorld();
+  return cam;
+};
+
+describe('reflection buffer size', () => {
+  it('is half the drawing buffer by default and never below one pixel', () => {
+    expect(REFLECTION_SCALE).toBe(0.5);
+    expect(reflectionSize(1920, 1080)).toEqual({ width: 960, height: 540 });
+    expect(reflectionSize(1, 1)).toEqual({ width: 1, height: 1 });
+    expect(reflectionSize(1000, 600, 0.25)).toEqual({ width: 250, height: 150 });
+  });
+});
+
+describe('FloorReflector camera', () => {
+  it('mirrors the camera through the floor plane', () => {
+    const fr = new FloorReflector();
+    const cam = mainCamera();
+    fr.updateCamera(cam);
+    expect(fr.camera.position.x).toBeCloseTo(1);
+    expect(fr.camera.position.y).toBeCloseTo(-1.7);
+    expect(fr.camera.position.z).toBeCloseTo(3);
+    // It looks up where the real camera looks down.
+    const real = new THREE.Vector3();
+    const mirrored = new THREE.Vector3();
+    cam.getWorldDirection(real);
+    fr.camera.getWorldDirection(mirrored);
+    expect(mirrored.y).toBeCloseTo(-real.y);
+    expect(mirrored.x).toBeCloseTo(real.x);
+    expect(mirrored.z).toBeCloseTo(real.z);
+  });
+
+  it('honours a plane that is not at y = 0', () => {
+    const fr = new FloorReflector({ planeY: 1 });
+    fr.updateCamera(mainCamera());
+    expect(fr.camera.position.y).toBeCloseTo(2 * 1 - 1.7);
+  });
+
+  it('clips everything below the floor with an oblique near plane', () => {
+    const fr = new FloorReflector();
+    fr.updateCamera(mainCamera());
+    const m = new THREE.Matrix4().multiplyMatrices(fr.camera.projectionMatrix, fr.camera.matrixWorldInverse);
+    const depth = (p) => {
+      const v = new THREE.Vector4(p[0], p[1], p[2], 1).applyMatrix4(m);
+      return v.z / v.w;
+    };
+    // Above the floor the point is inside the clip volume; below it is in front of the near plane.
+    expect(depth([0, 1.2, -3])).toBeGreaterThan(-1);
+    expect(depth([0, -1.2, -3])).toBeLessThan(-1);
+  });
+
+  it('projects a floor point into the reflection image', () => {
+    const fr = new FloorReflector();
+    fr.updateCamera(mainCamera());
+    const p = new THREE.Vector4(0.5, 0, -4, 1).applyMatrix4(fr.uniforms.uReflMat.value);
+    const uv = [p.x / p.w, p.y / p.w];
+    expect(p.w).toBeGreaterThan(0);
+    expect(uv[0]).toBeGreaterThan(0);
+    expect(uv[0]).toBeLessThan(1);
+    expect(uv[1]).toBeGreaterThan(0);
+    expect(uv[1]).toBeLessThan(1);
+  });
+
+  it('starts disabled with the shader switch off and the dummy texture bound', () => {
+    const fr = new FloorReflector();
+    expect(fr.enabled).toBe(false);
+    expect(fr.uniforms.uReflOn.value).toBe(0);
+    fr.setEnabled(true);
+    expect(fr.uniforms.uReflOn.value).toBe(1);
+    fr.setEnabled(false);
+    expect(fr.uniforms.uReflTex.value).toBe(fr.off);
+    expect(fr.target).toBeNull();
+  });
+
+  it('only renders when enabled and the camera is above the floor', () => {
+    const fr = new FloorReflector();
+    let rendered = 0;
+    const renderer = {
+      render: () => rendered++,
+      getRenderTarget: () => null,
+      setRenderTarget() {},
+      clear() {},
+      state: { buffers: { depth: { setMask() {} } } },
+      shadowMap: { autoUpdate: true },
+    };
+    fr.render(renderer, new THREE.Scene(), mainCamera());
+    expect(rendered).toBe(0);
+    fr.enabled = true;
+    fr.setSize(800, 600);
+    const below = mainCamera();
+    below.position.y = -1;
+    below.updateMatrixWorld();
+    fr.render(renderer, new THREE.Scene(), below);
+    expect(rendered).toBe(0);
+  });
+});
+
+describe('floor reflection shader patch', () => {
+  it('chains after the panel patch and adds the planar reflection before the output', () => {
+    const mats = createMaterials(TIERS.ultra);
+    const fr = new FloorReflector();
+    applyFloorReflection(mats.floor, fr);
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mats.floor.onBeforeCompile(shader, null);
+    // The panel patch still ran...
+    expect(shader.uniforms.uPanel).toBeDefined();
+    expect(shader.fragmentShader).toContain('vWPos');
+    // ...and the reflection hook sits before the opaque output, using the shared uniforms.
+    expect(shader.uniforms.uReflTex).toBe(fr.uniforms.uReflTex);
+    const hook = shader.fragmentShader.indexOf('textureLod(uReflTex');
+    expect(hook).toBeGreaterThan(0);
+    expect(hook).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
+    expect(mats.floor.customProgramCacheKey()).toContain('floorRefl');
+  });
+});

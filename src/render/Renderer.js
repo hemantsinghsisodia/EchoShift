@@ -4,6 +4,7 @@ import { pixelRatioFor, resolveTier } from './Quality.js';
 import { PostFX, TONE_EXPOSURE } from './PostFX.js';
 import { LabEnvironment } from './LabEnvironment.js';
 import { HeightFog } from './HeightFog.js';
+import { FloorReflector, NO_REFLECTION_LAYER } from './FloorReflector.js';
 
 export const FOG_COLOR = 0x05060d;
 
@@ -20,6 +21,8 @@ export class Renderer {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = TONE_EXPOSURE;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // The refraction buffer behind transmissive glass (Ultra) only needs to be soft.
+    this.renderer.transmissionResolutionScale = 0.5;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
 
@@ -38,9 +41,16 @@ export class Renderer {
 
     this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 160);
     this.camera.rotation.order = 'YXZ';
+    // Objects on this layer (floors, light cones, particles) are skipped by the floor reflection's mirrored camera.
+    this.camera.layers.enable(NO_REFLECTION_LAYER);
     this.scene.add(this.camera);
 
     this.post = new PostFX(this.renderer, this.scene, this.camera, tier);
+
+    // Ultra: mirrored half-res floor reflection, sampled by the floor material (see SceneView).
+    this.floorReflector = new FloorReflector();
+    this.floorReflector.setEnabled(tier.planarFloor);
+    this.syncReflectionSize();
 
     window.addEventListener('resize', () => this.resize());
   }
@@ -52,6 +62,12 @@ export class Renderer {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.post.setSize(w, h);
+    this.syncReflectionSize();
+  }
+
+  syncReflectionSize() {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.floorReflector.setSize(size.x, size.y);
   }
 
   /** Live-apply a tier: pixel ratio and the post-processing chain (MSAA, SMAA, SSAO, bloom). Textures and decor are boot-only. */
@@ -64,6 +80,8 @@ export class Renderer {
     }
     this.post.applyTier(tier);
     this.post.setSize(window.innerWidth, window.innerHeight);
+    this.floorReflector.setEnabled(tier.planarFloor);
+    this.syncReflectionSize();
     this.scene.fog.strength = tier.atmosphere ? 1 : 0;
   }
 
@@ -97,6 +115,7 @@ export class Renderer {
   }
 
   render(dt = 1 / 60) {
+    this.floorReflector.render(this.renderer, this.scene, this.camera);
     this.post.render(dt);
   }
 

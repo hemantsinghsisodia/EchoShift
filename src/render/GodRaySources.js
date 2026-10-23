@@ -8,7 +8,7 @@ import { COLORS } from '../core/config.js';
  */
 export function pickGodRaySource(room) {
   if (room.kind === 'escape') {
-    return { shape: 'disc', x: room.origin.x, y: room.h - 0.12, z: room.origin.z, radius: 1.0, color: COLORS.white, strength: 0.4 };
+    return { shape: 'disc', x: room.origin.x, y: room.h - 0.12, z: room.origin.z, radius: 1.0, color: COLORS.white, strength: 0.28 };
   }
   if (room.cfg.decor?.theme === 'reactor') {
     const core = room.objects.find((o) => o.type === 'node' && o.objective);

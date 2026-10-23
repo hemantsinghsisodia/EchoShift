@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { coneVolume } from './LightCones.js';
+import { NO_REFLECTION_LAYER } from './FloorReflector.js';
 
 const DUST = 700;
 const BURST = 900;
@@ -102,6 +103,7 @@ export class Particles {
     });
     this.dust = new THREE.Points(dustGeo, this.dustMat);
     this.dust.frustumCulled = false;
+    this.dust.layers.set(NO_REFLECTION_LAYER);
     scene.add(this.dust);
 
     this.bPos = new Float32Array(BURST * 3);
@@ -152,6 +154,7 @@ export class Particles {
     });
     this.burstPoints = new THREE.Points(g, this.burstMat);
     this.burstPoints.frustumCulled = false;
+    this.burstPoints.layers.set(NO_REFLECTION_LAYER);
     scene.add(this.burstPoints);
     this.tmpColor = new THREE.Color();
     this.coneTmp = new THREE.Vector3();
@@ -187,6 +190,8 @@ export class Particles {
   setRoom(room) {
     this.dustMat.uniforms.uCenter.value.set(room.origin.x, room.h / 2, room.origin.z);
     this.dustMat.uniforms.uSize.value.set(room.w, room.h, room.d);
+    // The small bright escape chamber would read as snow with the full dust load.
+    this.dustMat.uniforms.uFade.value = room.kind === 'escape' ? 0.45 : 1;
   }
 
   /**

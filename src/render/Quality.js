@@ -8,7 +8,9 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
  * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx, godRays and bloom; LightRig
  * consumes shadows (the spot pool is sized once at boot); `atmosphere` switches on the soft animated
- * light shafts, lit dust and height fog (Medium+); planarFloor is declared for a later phase.
+ * light shafts, lit dust and height fog (Medium+); `physicalMaterials` (High+, boot-only) builds the
+ * metals and blocks as MeshPhysicalMaterial with a clearcoat, `transmission` (Ultra, boot-only) makes the glass refractive, and
+ * `planarFloor` (Ultra, live) adds the mirrored half-res floor reflection (see FloorReflector).
  * Low/Medium use SMAA instead of MSAA.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
@@ -30,6 +32,8 @@ export const TIERS = Object.freeze({
     decorDensity: 0.6,
     fxBudget: 'low',
     planarFloor: false,
+    physicalMaterials: false,
+    transmission: false,
   }),
   medium: Object.freeze({
     name: 'medium',
@@ -48,6 +52,8 @@ export const TIERS = Object.freeze({
     decorDensity: 1,
     fxBudget: 'high',
     planarFloor: false,
+    physicalMaterials: false,
+    transmission: false,
   }),
   high: Object.freeze({
     name: 'high',
@@ -66,6 +72,8 @@ export const TIERS = Object.freeze({
     decorDensity: 1,
     fxBudget: 'high',
     planarFloor: false,
+    physicalMaterials: true,
+    transmission: false,
   }),
   ultra: Object.freeze({
     name: 'ultra',
@@ -84,6 +92,8 @@ export const TIERS = Object.freeze({
     decorDensity: 1,
     fxBudget: 'high',
     planarFloor: true,
+    physicalMaterials: true,
+    transmission: true,
   }),
 });
 

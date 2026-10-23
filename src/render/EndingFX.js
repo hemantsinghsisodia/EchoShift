@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FOG_COLOR } from './Renderer.js';
+import { energyShared } from './EnergyMaterials.js';
 
 const FADE = 1.5;
 const DARK = 1.0;
@@ -44,6 +45,7 @@ export class EndingFX {
       const m = this.mats[key];
       m.color.copy(m.userData.baseColor).multiplyScalar(Math.max(0.3, power));
     }
+    energyShared.uPower.value = Math.max(0.3, power);
     const neon = this.mats.neon;
     neon.color.copy(neon.userData.baseColor).multiplyScalar(Math.max(0.03, power));
     if (emergency > 0) {

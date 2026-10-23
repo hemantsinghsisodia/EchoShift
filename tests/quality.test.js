@@ -62,9 +62,18 @@ describe('tier presets', () => {
       expect(b.godRays >= a.godRays).toBe(true);
       expect(b.filmFx >= a.filmFx).toBe(true);
       expect(b.planarFloor >= a.planarFloor).toBe(true);
+      expect(b.physicalMaterials >= a.physicalMaterials).toBe(true);
+      expect(b.transmission >= a.transmission).toBe(true);
     }
     expect(TIERS.ultra.planarFloor).toBe(true);
     expect(TIERS.high.planarFloor).toBe(false);
+  });
+
+  it('uses physical materials from High and refractive glass only on Ultra', () => {
+    expect(TIERS.medium.physicalMaterials).toBe(false);
+    expect(TIERS.high.physicalMaterials).toBe(true);
+    expect(TIERS.high.transmission).toBe(false);
+    expect(TIERS.ultra.transmission).toBe(true);
   });
 
   it('uses SMAA instead of MSAA on Low/Medium and MSAA on High+', () => {

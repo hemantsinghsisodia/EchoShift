@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NO_REFLECTION_LAYER } from '../render/FloorReflector.js';
 
 /** Horizontal speed above which the motion ribbon records a new point. */
 export const TRAIL_SPEED = 0.5;
@@ -207,6 +208,7 @@ export class EchoFx {
       sizeAttenuation: true,
     });
     this.points = new THREE.Points(geo, mat);
+    this.points.layers.set(NO_REFLECTION_LAYER);
     this.points.frustumCulled = false;
     this.group.add(this.points);
   }

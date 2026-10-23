@@ -15,7 +15,7 @@ const AIM_TOWARD_CENTRE = 0.55;
 
 const HEMI_SKY = 0x5068c8;
 const HEMI_GROUND = 0x140a1e;
-const HEMI_BASE = 0.45;
+const HEMI_BASE = 0.3;
 
 /**
  * A fixed pool of point lights that is re-anchored to the active room (and the next one),
@@ -36,7 +36,7 @@ export class LightRig {
     for (let i = 0; i < POOL; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 24, 1.7);
       scene.add(l);
-      this.lights.push({ light: l, base: 0, color: new THREE.Color(), pos: new THREE.Vector3() });
+      this.lights.push({ light: l, base: 0, gain: 1, color: new THREE.Color(), pos: new THREE.Vector3() });
     }
     this.spots = [];
     const spotCount = tier?.shadows.count ?? 0;
@@ -98,9 +98,11 @@ export class LightRig {
       if (a) {
         slot.pos.copy(a.pos);
         slot.color.copy(a.color);
-        slot.base = this.baseIntensity;
+        slot.gain = a.gain ?? 1;
+        slot.base = this.baseIntensity * slot.gain;
       } else {
         slot.base = 0;
+        slot.gain = 1;
       }
       slot.light.position.copy(slot.pos);
       slot.light.color.copy(slot.color);
@@ -140,7 +142,7 @@ export class LightRig {
       s.point = best;
       s.pos.copy(point.pos);
       s.color.copy(point.color);
-      s.base = this.baseIntensity * SPOT_SHARE;
+      s.base = this.baseIntensity * SPOT_SHARE * point.gain;
       point.base *= POINT_KEPT;
       const light = s.light;
       light.position.copy(s.pos);

@@ -9,6 +9,8 @@ import { Laser } from '../objects/Laser.js';
 import { EnergyNode } from '../objects/EnergyNode.js';
 import { EchoFurnace } from '../objects/EchoFurnace.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
+import { createDoorSweepMaterial, doorSweepAmount } from './EnergyMaterials.js';
+import { sparkBudget } from './LaserSparks.js';
 
 const mesh = (geo, mat, sx = 1, sy = 1, sz = 1) => {
   const m = new THREE.Mesh(geo, mat);
@@ -155,6 +157,16 @@ class DoorView {
       g.position.x = g.userData.base;
     }
     this.group.add(postL, postR, header, this.left, this.right, ...this.indicators.filter((m) => !m.parent));
+    // Emissive sweep that rides up each panel while the door moves (hidden at rest).
+    this.sweepMat = createDoorSweepMaterial(COLORS.cyan);
+    this.sweeps = [this.left, this.right].map((g) => {
+      const sweep = mesh(geos.box, this.sweepMat, w / 2 + 0.03, h + 0.03, t + 0.07);
+      sweep.position.y = h / 2;
+      sweep.renderOrder = 7;
+      sweep.visible = false;
+      g.add(sweep);
+      return sweep;
+    });
   }
 
   state() {
@@ -174,6 +186,14 @@ class DoorView {
     this.right.position.x = this.right.userData.base + e * (w / 2 - 0.05);
     const mat = this.state();
     for (const m of this.indicators) m.material = mat;
+    const sweep = doorSweepAmount(k);
+    const moving = sweep > 0.01;
+    for (const sw of this.sweeps) sw.visible = moving;
+    if (moving) {
+      this.sweepMat.uniforms.uProgress.value = k;
+      this.sweepMat.uniforms.uAmount.value = sweep;
+      this.sweepMat.uniforms.uColor.value.set(o.sealed || o.locked ? COLORS.red : mat === this.mats.white ? COLORS.white : COLORS.cyan);
+    }
   }
 }
 
@@ -243,10 +263,41 @@ const laserSheetMaterial = () =>
     side: THREE.DoubleSide,
   });
 
+/** Soft glow around a sheet laser: gaussian falloff plus a slow rising shimmer, like air heated by the beam. */
+const laserHaloMaterial = () =>
+  new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(COLORS.red) } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        float v = vUv.y - 0.5;
+        float edge = 1.0 - smoothstep(0.25, 0.5, abs(v));
+        float end = smoothstep(0.0, 0.04, vUv.x) * (1.0 - smoothstep(0.96, 1.0, vUv.x));
+        float haze = 0.5 + 0.5 * sin(vUv.x * 47.0 + sin(vUv.y * 9.0 - uTime * 2.2) * 2.5 - uTime * 1.4);
+        haze *= 0.5 + 0.5 * sin(vUv.y * 21.0 - uTime * 3.1 + vUv.x * 6.0);
+        float a = edge * end * (0.1 + 0.11 * haze);
+        gl_FragColor = vec4(uColor * a * 2.0, a);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
 class LaserView {
-  constructor(obj, { mats, geos }) {
+  constructor(obj, { mats, geos, particles = null, energy = null }) {
     this.obj = obj;
     this.mats = mats;
+    this.particles = particles;
+    this.sparkAccum = Math.random();
+    this.seed = Math.random() * 20;
     const b = obj.box;
     const sx = b.max[0] - b.min[0];
     const sy = b.max[1] - b.min[1];
@@ -260,6 +311,8 @@ class LaserView {
     this.group.position.set(cx, cy, cz);
     this.beams = [];
     this.emitterStrips = [];
+    this.emitters = [];
+    this.lenses = [];
     if (sy > 0.6) {
       this.mat = laserSheetMaterial();
       this.mat.uniforms.uLines.value = Math.round(sy / 0.28);
@@ -268,11 +321,20 @@ class LaserView {
       sheet.renderOrder = 6;
       this.group.add(sheet);
       this.beams.push(sheet);
+      this.haloMat = laserHaloMaterial();
+      const halo = mesh(geos.plane, this.haloMat, len, sy + 0.9, 1);
+      if (!alongX) halo.rotation.y = Math.PI / 2;
+      halo.renderOrder = 5;
+      this.group.add(halo);
+      this.beams.push(halo);
     } else {
       this.mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.red).multiplyScalar(4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-      this.haloMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.red).multiplyScalar(0.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      this.haloBase = new THREE.Color(COLORS.red).multiplyScalar(0.7);
+      this.haloMat = new THREE.MeshBasicMaterial({ color: this.haloBase.clone(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
       const core = mesh(geos.cylinderLow, this.mat, 0.035, len, 0.035);
       const halo = mesh(geos.cylinderLow, this.haloMat, 0.14, len, 0.14);
+      this.halo = halo;
+      this.haloLen = len;
       for (const m of [core, halo]) {
         if (alongX) m.rotation.z = Math.PI / 2;
         else m.rotation.x = Math.PI / 2;
@@ -289,24 +351,53 @@ class LaserView {
       strip.position.set(post.position.x, post.position.y + postH / 2 + 0.02, post.position.z);
       this.group.add(post, strip);
       this.emitterStrips.push(strip);
+      // Hot emitter lens: a small white-hot core that blooms.
+      if (energy) {
+        const lens = mesh(geos.icosa, energy.red.core, 0.16, 0.16, 0.16);
+        lens.position.set(strip.position.x, strip.position.y + 0.1, strip.position.z);
+        this.group.add(lens);
+        this.lenses.push(lens);
+      }
+      this.emitters.push({ x: cx + strip.position.x, y: cy + strip.position.y + 0.12, z: cz + strip.position.z, dir: s });
     }
   }
 
-  update(time) {
+  /** Sparks spat from each emitter while the beam is live. */
+  emitSparks(dt) {
+    if (!this.particles) return;
+    const { count, accum } = sparkBudget(this.sparkAccum, dt);
+    this.sparkAccum = accum;
+    for (let n = 0; n < count; n++) {
+      const e = this.emitters[n % this.emitters.length];
+      this.particles.burst(e, { count: 2, color: 0xff7a55, speed: 0.9, up: 0.5, spread: 0.04, life: 0.45, gravity: 4, size: 0.06 });
+    }
+  }
+
+  update(time, alpha, dt) {
     const o = this.obj;
     const on = o.active;
     for (const b of this.beams) b.visible = on;
     if (this.mat.uniforms) this.mat.uniforms.uTime.value = time;
+    if (this.haloMat?.uniforms) this.haloMat.uniforms.uTime.value = time;
+    if (this.halo && on) {
+      // Heat shimmer on the thin beam: the halo breathes in width and brightness.
+      const w = 0.14 + 0.035 * Math.sin(time * 9 + this.seed) + 0.02 * Math.sin(time * 23);
+      this.halo.scale.set(w, this.haloLen, w);
+      this.haloMat.color.copy(this.haloBase).multiplyScalar(0.85 + 0.25 * Math.sin(time * 17 + 1.3));
+    }
+    if (on && dt) this.emitSparks(dt);
     const warning = o.pulse && !on && o.pulseRemaining() < 0.45 && Math.sin(time * 40) > 0;
     for (const s of this.emitterStrips) s.material = on || warning ? this.mats.red : this.mats.blueDim;
+    for (const lens of this.lenses) lens.visible = on || warning;
   }
 }
 
 /** Echo Furnace: a hungry red vortex (danger to Echoes) that turns green once fed. */
 class FurnaceView {
-  constructor(obj, { mats, geos, coneRed, coneGreen }) {
+  constructor(obj, { mats, geos, coneRed, coneGreen, energy }) {
     this.obj = obj;
     this.mats = mats;
+    this.energy = energy;
     const [w, d] = obj.size;
     this.group = new THREE.Group();
     this.group.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
@@ -316,11 +407,11 @@ class FurnaceView {
     this.ring.position.y = 0.07;
     this.grate = mesh(geos.squareRing, mats.redDim, w * 0.6, 1, d * 0.6);
     this.grate.position.y = 0.075;
-    this.core = mesh(geos.icosa, mats.red, 0.45, 0.45, 0.45);
+    this.core = mesh(geos.icosa, energy.red.core, 0.5, 0.5, 0.5);
     this.core.position.y = 1.1;
     this.flames = [];
     for (let i = 0; i < 4; i++) {
-      const f = mesh(geos.box, mats.red, 0.05, 1.6, 0.05);
+      const f = mesh(geos.cylinderLow, energy.red.flame, 0.22, 1.6, 0.22);
       this.flames.push(f);
       this.group.add(f);
     }
@@ -332,8 +423,9 @@ class FurnaceView {
   update(time) {
     const lit = this.obj.lit;
     const mat = lit ? this.mats.green : this.mats.red;
+    const fx = lit ? this.energy.green : this.energy.red;
     this.ring.material = mat;
-    this.core.material = mat;
+    this.core.material = fx.core;
     this.grate.material = lit ? this.mats.wireOn : this.mats.redDim;
     const speed = lit ? 0.6 : 2.4;
     this.core.rotation.set(time * speed, time * speed * 1.3, 0);
@@ -341,9 +433,10 @@ class FurnaceView {
     const r = Math.min(this.obj.size[0], this.obj.size[1]) * 0.32;
     this.flames.forEach((f, i) => {
       const a = time * speed + (i / this.flames.length) * Math.PI * 2;
-      f.position.set(Math.cos(a) * r, 0.8 + Math.sin(time * 5 + i) * 0.1, Math.sin(a) * r);
-      f.material = mat;
-      f.scale.y = lit ? 0.6 : 1.6 + Math.sin(time * 7 + i * 2) * 0.3;
+      const height = lit ? 0.7 : 1.7 + Math.sin(time * 7 + i * 2) * 0.3;
+      f.scale.y = height;
+      f.position.set(Math.cos(a) * r, 0.1 + height / 2, Math.sin(a) * r);
+      f.material = fx.flame;
     });
     this.cone.visible = !lit;
     this.coneLit.visible = lit;
@@ -351,9 +444,10 @@ class FurnaceView {
 }
 
 class NodeView {
-  constructor(obj, { mats, geos, coneWhite, coneGreen }) {
+  constructor(obj, { mats, geos, coneWhite, coneGreen, energy }) {
     this.obj = obj;
     this.mats = mats;
+    this.energy = energy;
     const k = obj.objective ? 1 : 0.8;
     this.group = new THREE.Group();
     this.group.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
@@ -364,7 +458,7 @@ class NodeView {
     this.ring = mesh(geos.torus, mats.white, 0.95 * k, 0.95 * k, 0.95 * k);
     this.ring.rotation.x = Math.PI / 2;
     this.ring.position.y = 0.88;
-    this.core = mesh(geos.octa, mats.white, 0.55 * k, 0.8 * k, 0.55 * k);
+    this.core = mesh(geos.octa, energy.white.core, 0.6 * k, 0.88 * k, 0.6 * k);
     this.core.position.y = 1.5;
     this.cage = mesh(geos.torus, mats.white, 0.9 * k, 0.9 * k, 0.9 * k);
     this.cage.position.y = 1.5;
@@ -381,7 +475,7 @@ class NodeView {
     const o = this.obj;
     const mat = o.activated ? this.mats.green : o.enabled ? this.mats.white : this.mats.blue;
     this.ring.material = mat;
-    this.core.material = mat;
+    this.core.material = (o.activated ? this.energy.green : o.enabled ? this.energy.white : this.energy.blue).core;
     this.cage.material = mat;
     this.cage2.material = mat;
     const speed = o.activated ? 2.5 : 0.8;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NO_REFLECTION_LAYER } from './FloorReflector.js';
 
 /** Distance (m) over which a shaft fades out where it meets geometry, and from the camera. */
 const SOFT_DISTANCE = 0.8;
@@ -127,6 +128,7 @@ export function createLightCone(geos, material, top, height, radius) {
   mesh.position.set(top.x, top.y - height / 2, top.z);
   mesh.renderOrder = 5;
   mesh.frustumCulled = true;
+  mesh.layers.set(NO_REFLECTION_LAYER);
   return mesh;
 }
 

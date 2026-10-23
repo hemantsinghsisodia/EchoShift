@@ -8,12 +8,17 @@ import { Particles } from './Particles.js';
 import { CameraShake } from './CameraShake.js';
 import { EndingFX } from './EndingFX.js';
 import { createObjectView, createWireView, createNodeConeMaterials } from './ObjectViews.js';
+import { createEnergyMaterials, energyShared } from './EnergyMaterials.js';
+import { applyFloorReflection } from './FloorReflector.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
 import { FLAG_WALKING } from '../player/Player.js';
+
+/** Exposure multiplier in the escape chamber, so the surface-light climax reads brighter than the lab. */
+export const ESCAPE_EXPOSURE = 1.3;
 
 /**
  * Binds the simulation to the Three.js scene: builds the lab, keeps object/echo views in sync,
@@ -26,14 +31,17 @@ export class SceneView {
     this.quality = quality;
     this.scene = renderer.scene;
     this.camera = renderer.camera;
-    this.mats = createMaterials();
+    this.mats = createMaterials(renderer.tier);
+    applyFloorReflection(this.mats.floor, renderer.floorReflector);
+    renderer.labEnv.bind(Object.values(this.mats).filter((m) => m.isMeshStandardMaterial));
     this.geos = createGeometries();
 
     this.lab = buildLabGeometry(sim, this.mats, this.geos);
     this.scene.add(this.lab.group);
     this.lightRig = new LightRig(this.scene, renderer.tier);
     const nodeCones = createNodeConeMaterials();
-    const ctx = { mats: this.mats, geos: this.geos, ...nodeCones };
+    this.particles = new Particles(this.scene, renderer.pixelRatio);
+    const ctx = { mats: this.mats, geos: this.geos, particles: this.particles, energy: createEnergyMaterials(COLORS), ...nodeCones };
 
     this.roomGroups = [];
     this.views = [];
@@ -62,7 +70,6 @@ export class SceneView {
       this.views.push(roomViews);
     }
 
-    this.particles = new Particles(this.scene, renderer.pixelRatio);
     this.particles.setLit(renderer.tier.atmosphere);
     // Light-mask meshes for the god rays (never in the scene), and the current room's cones that light the dust.
     this.godRayMeshes = sim.rooms.map((room) => {
@@ -177,6 +184,7 @@ export class SceneView {
     this.lightRig.assign(info[index], info[index + 1]);
     this.particles.setRoom(this.sim.rooms[index]);
     this.renderer.setRoomAccent(COLORS[this.sim.rooms[index].cfg.accent] ?? COLORS.blue);
+    this.renderer.post.setExposureBoost(this.sim.rooms[index].kind === 'escape' ? ESCAPE_EXPOSURE : 1);
     this.renderer.setGodRaySource(this.godRayMeshes[index]);
     // Ceiling lights / escape beam plus each node and furnace shaft of this room light the dust.
     this.dustCones = [
@@ -184,6 +192,10 @@ export class SceneView {
       ...this.views[index].flatMap((v) => [v.cone, v.coneLit, v.coneGreen].filter(Boolean)),
     ];
     this.visibleRoom = index;
+    // Refractive glass makes three re-render the opaque scene for every frame it is in the frustum (even behind
+    // walls), so it is only drawn while the current room has glass.
+    const glass = this.lab.meshes.glass;
+    if (glass && this.mats.glass.transmission > 0) glass.visible = info[index].hasGlass;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
     info.forEach((ri, i) => {
       for (const c of ri.cones) c.visible = Math.abs(i - index) <= 1;
@@ -255,6 +267,7 @@ export class SceneView {
     this.timelineGhost?.syncPreview();
     this.lightRig.update(time);
     coneShared.uTime.value = time;
+    energyShared.uTime.value = time;
     this.particles.setCones(this.dustCones);
     this.particles.update(dt, time);
     const ending = this.sim.state === 'ending' || this.sim.state === 'escaped';

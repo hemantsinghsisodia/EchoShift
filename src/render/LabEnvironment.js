@@ -21,7 +21,7 @@ function emitter(color, intensity, w, h) {
 function buildEnvScene(accent, secondary) {
   const scene = new THREE.Scene();
   // Neutral cool-grey ambient that leans toward the accent, so a white room reads white and a blue one blue.
-  const ambient = new THREE.Color(0x282b36).lerp(accent.clone().multiplyScalar(0.3), 0.45);
+  const ambient = new THREE.Color(0x12141c).lerp(accent.clone().multiplyScalar(0.2), 0.4);
   const soft = new THREE.Color(0xc4cad8).lerp(accent, 0.3);
   const shell = new THREE.Mesh(
     new THREE.BoxGeometry(SIZE_X, SIZE_Y, SIZE_Z),
@@ -45,12 +45,12 @@ function buildEnvScene(accent, secondary) {
   ];
   walls.forEach(([x, z, rot, width], i) => {
     // Broad soft wall panel: gives walls and doors a gentle sheen instead of a flat black reflection.
-    const panelSoft = emitter(soft, 4.2, width * 0.7, 3.2);
+    const panelSoft = emitter(soft, 1.0, width * 0.7, 3.2);
     panelSoft.position.set(x, 0.4, z);
     panelSoft.rotation.y = rot;
     scene.add(panelSoft);
     // A bright accent band at eye level and a fainter secondary band lower down, per wall.
-    const band = emitter(accent, i % 2 ? 3.6 : 4.8, width * 0.8, 0.28);
+    const band = emitter(accent, i % 2 ? 2.6 : 3.4, width * 0.8, 0.28);
     band.position.set(x, -0.6, z);
     band.rotation.y = rot;
     scene.add(band);
@@ -64,7 +64,7 @@ function buildEnvScene(accent, secondary) {
     scene.add(high);
   });
 
-  const sky = emitter(soft, 0.7, SIZE_X * 0.9, SIZE_Z * 0.9);
+  const sky = emitter(soft, 0.4, SIZE_X * 0.9, SIZE_Z * 0.9);
   sky.rotation.x = Math.PI / 2;
   sky.position.set(0, SIZE_Y / 2 - 0.05, 0);
   scene.add(sky);
@@ -73,7 +73,7 @@ function buildEnvScene(accent, secondary) {
   const white = new THREE.Color(COLORS.white);
   for (const px of [-6, 0, 6]) {
     for (const pz of [-6, 0, 6]) {
-      const panel = emitter(white, px === 0 && pz === 0 ? 8.4 : 10.8, 4, 1.1);
+      const panel = emitter(white, px === 0 && pz === 0 ? 6 : 7.5, 4, 1.1);
       panel.rotation.x = Math.PI / 2;
       panel.position.set(px, SIZE_Y / 2 - 0.02, pz);
       scene.add(panel);
@@ -103,7 +103,20 @@ export class LabEnvironment {
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.target = null;
     this.key = null;
+    this.bound = [];
     scene.environmentIntensity = intensity;
+  }
+
+  /**
+   * Materials that carry their own `envMapIntensity` (three ignores that property for the scene
+   * environment, which only has one global intensity). They get the baked environment assigned as
+   * their own envMap on every re-bake, so each surface can reflect more or less strongly.
+   */
+  bind(materials) {
+    for (const m of materials) {
+      if (!this.bound.includes(m)) this.bound.push(m);
+      if (this.target) m.envMap = this.target.texture;
+    }
   }
 
   /** Re-bake for an accent colour (hex). A repeat of the current accent is a no-op. */
@@ -118,6 +131,7 @@ export class LabEnvironment {
     this.target?.dispose();
     this.target = next;
     this.scene.environment = next.texture;
+    for (const m of this.bound) m.envMap = next.texture;
   }
 
   dispose() {

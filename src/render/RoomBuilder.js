@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
 import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
+import { NO_REFLECTION_LAYER } from './FloorReflector.js';
+
+/** Lamp brightness multiplier for the escape chamber. */
+const ESCAPE_LIGHT_GAIN = 1.8;
 
 const ACCENT = {
   blue: [COLORS.blue, COLORS.purple],
@@ -116,13 +120,13 @@ export function buildLabGeometry(sim, mats, geos) {
   const roomInfo = [];
   const pitMat = pitMaterial();
   const coneMats = {};
-  const coneMat = (hex) => (coneMats[hex] ??= createConeMaterial(hex, 0.1));
+  const coneMat = (hex, intensity = 0.1) => (coneMats[`${hex}:${intensity}`] ??= createConeMaterial(hex, intensity));
 
   for (const room of sim.rooms) {
     const [c1, c2] = ACCENT[room.cfg.accent] ?? ACCENT.blue;
     const { minX, maxX, minZ, maxZ } = room.bounds;
     const h = room.h;
-    const info = { room, lights: [], cones: [], signs: [] };
+    const info = { room, lights: [], cones: [], signs: [], hasGlass: room.geometry.glass.length > 0 };
 
     for (const b of room.geometry.floors) floors.addBox(b);
     for (const b of room.geometry.walls) walls.addBox(b);
@@ -190,10 +194,13 @@ export function buildLabGeometry(sim, mats, geos) {
     ];
     for (const L of lightDefs) {
       const p = room.toWorld(L.pos[0], L.pos[1], L.pos[2]);
-      info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color) });
+      // The escape chamber is the bright surface-light climax: its lamps burn harder than a puzzle room's.
+      info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color), gain: room.kind === 'escape' ? ESCAPE_LIGHT_GAIN : 1 });
       fixtures.add(p.x - 0.5, h - 0.08, p.z - 0.5, p.x + 0.5, h, p.z + 0.5);
       neon.add(p.x - 0.4, h - 0.1, p.z - 0.4, p.x + 0.4, h - 0.08, p.z + 0.4, L.color, 3);
-      const cone = createLightCone(geos, coneMat(L.color), { x: p.x, y: h - 0.1, z: p.z }, h - 0.1, Math.min(2.4, h * 0.42));
+      // The escape chamber is small and bright: thinner, fainter shafts keep it contrasty instead of a white fog.
+      const escape = room.kind === 'escape';
+      const cone = createLightCone(geos, coneMat(L.color, escape ? 0.04 : 0.1), { x: p.x, y: h - 0.1, z: p.z }, h - 0.1, escape ? 1.25 : Math.min(2.4, h * 0.42));
       group.add(cone);
       info.cones.push(cone);
     }
@@ -215,7 +222,7 @@ export function buildLabGeometry(sim, mats, geos) {
       group.add(sign);
       info.signs.push(sign);
       const beam = createLightCone(geos, coneMat(COLORS.white), { x: room.origin.x, y: h - 0.05, z: room.origin.z }, h, 2.2);
-      beam.material = createConeMaterial(COLORS.white, 0.45, 1.15);
+      beam.material = createConeMaterial(COLORS.white, 0.32, 1.15);
       group.add(beam);
       info.cones.push(beam);
     }
@@ -242,9 +249,13 @@ export function buildLabGeometry(sim, mats, geos) {
   if (glass.items.length) {
     meshes.glass = glass.build(geos.box, mats.glass);
     meshes.glass.renderOrder = 4;
+    // Left out of the mirrored view: refractive glass would trigger a second transmission pass there.
+    meshes.glass.layers.set(NO_REFLECTION_LAYER);
   }
   // Floors only receive; walls and blocks also cast. Ceilings, neon, fixtures and glass stay out of the shadow pass.
   meshes.floors.receiveShadow = true;
+  // The floor is the mirror of the Ultra planar reflection, so the mirrored view must not draw it.
+  meshes.floors.layers.set(NO_REFLECTION_LAYER);
   meshes.walls.castShadow = meshes.walls.receiveShadow = true;
   meshes.blocks.castShadow = meshes.blocks.receiveShadow = true;
   for (const m of Object.values(meshes)) group.add(m);

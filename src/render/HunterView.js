@@ -3,7 +3,7 @@ import { COLORS } from '../core/config.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
 
 export class HunterView {
-  constructor(hunter, { mats, geos }) {
+  constructor(hunter, { mats, geos, energy = null }) {
     this.hunter = hunter;
     this.group = new THREE.Group();
     this.body = new THREE.Mesh(geos.octa, mats.metalDark);
@@ -17,7 +17,8 @@ export class HunterView {
     this.eye.position.set(0, 1.2, -0.42);
     this.shards = [];
     for (let i = 0; i < 4; i++) {
-      const shard = new THREE.Mesh(geos.octa, mats.red);
+      // Hot energy shards: a saturated red rim with a white-hot centre, so the dark body reads by its orbit.
+      const shard = new THREE.Mesh(geos.octa, energy ? energy.red.core : mats.red);
       shard.scale.set(0.16, 0.35, 0.16);
       this.shards.push(shard);
       this.group.add(shard);

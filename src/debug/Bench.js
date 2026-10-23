@@ -55,6 +55,31 @@ export function applicableAblations(tier, env, list = ABLATIONS) {
   return list.filter((a) => (a.custom ? true : a.when(tier, env)));
 }
 
+/** Mean of two measured rows of the same configuration (numbers averaged, section tables merged). */
+export function averageRows(a, b) {
+  const mean = (x, y) => (typeof x === 'number' && typeof y === 'number' ? Math.round(((x + y) / 2) * 100) / 100 : (x ?? y));
+  const sections = {};
+  for (const key of new Set([...Object.keys(a.sections), ...Object.keys(b.sections)])) {
+    const x = a.sections[key] ?? {};
+    const y = b.sections[key] ?? {};
+    sections[key] = { gpuMs: mean(x.gpuMs ?? 0, y.gpuMs ?? 0), cpuMs: mean(x.cpuMs ?? 0, y.cpuMs ?? 0), calls: Math.round(mean(x.calls ?? 0, y.calls ?? 0)), tris: Math.round(mean(x.tris ?? 0, y.tris ?? 0)) };
+  }
+  const gpuMs = mean(a.gpuMs, b.gpuMs);
+  const jsMs = mean(a.jsMs, b.jsMs);
+  return {
+    ...a,
+    gpuMs,
+    cpuMs: mean(a.cpuMs, b.cpuMs),
+    jsMs,
+    estFps: Math.round(estimateFps(gpuMs, jsMs ?? 0) * 10) / 10,
+    calls: Math.round(mean(a.calls, b.calls)),
+    tris: Math.round(mean(a.tris, b.tris)),
+    spreadMs: Math.round(Math.abs(a.gpuMs - b.gpuMs) * 100) / 100,
+    reliable: a.reliable && b.reliable,
+    sections,
+  };
+}
+
 /** Saved-vs-base numbers for one ablation row. */
 export function deltaRow(base, row) {
   const savedMs = base.gpuMs - row.gpuMs;
@@ -210,6 +235,11 @@ export async function runBench(hooks, opts = {}) {
   game.adaptive.enabled = false;
   game.loop.render = () => {};
   try {
+    // Burn-in: an integrated GPU idles at a low clock until it has been loaded for a moment.
+    for (const t0 = performance.now(); performance.now() - t0 < 1500; ) {
+      game.render(1, 1 / 60);
+      await yieldTask();
+    }
     for (const roomNo of rooms) {
       if (opts.rooms) hooks.gotoRoom(roomNo);
       else hooks.ensurePlaying();
@@ -220,24 +250,38 @@ export async function runBench(hooks, opts = {}) {
       const entry = { tiers: {}, base: null, ablations: [] };
       result.rooms[key] = entry;
 
-      for (const name of o.tiers) {
-        const tier = TIERS[name];
-        if (!tier) continue;
-        setTier(tier);
-        const approx = TIER_ORDER.indexOf(name) > bootRank;
-        entry.tiers[name] = await measure(`tier ${name}${approx ? ' (approx, see note)' : ''}`, { approx }, o.frames, true);
+      // Tiers are measured forward then backward (A B C C B A) and averaged, which cancels a steady clock drift.
+      const names = o.tiers.filter((n) => TIERS[n]);
+      const passes = [];
+      for (const order of [names, [...names].reverse()]) {
+        const rows = {};
+        for (const name of order) {
+          setTier(TIERS[name]);
+          const approx = TIER_ORDER.indexOf(name) > bootRank;
+          rows[name] = await measure(`tier ${name}${approx ? ' (approx, see note)' : ''}`, { approx }, o.frames, true);
+        }
+        passes.push(rows);
+        if (names.length < 2) break;
+      }
+      for (const name of names) {
+        entry.tiers[name] = passes.length > 1 ? averageRows(passes[0][name], passes[1][name]) : passes[0][name];
       }
 
       const baseTier = o.ablationTier ? TIERS[o.ablationTier] : startTier;
       setTier(baseTier);
-      entry.base = await measure(`BASE ${baseTier.name}`, {}, o.frames, true);
       entry.baseTier = baseTier.name;
+      if (entry.tiers[baseTier.name] && TIERS[baseTier.name] === baseTier) {
+        entry.base = entry.tiers[baseTier.name];
+      } else {
+        entry.base = await measure(`BASE ${baseTier.name}`, {}, o.frames, true);
+      }
 
       if (o.ablations) {
+        // GPU clocks wander by tens of percent within seconds (boost, power sharing), so each ablation is bracketed:
+        // base, ablation, base, ablation, base ... and compared with the average of the two bases around it.
+        let before = entry.base;
+        setTier(baseTier);
         for (const a of applicableAblations(baseTier, { dpr })) {
-          // GPU clocks drift (boost, thermals), so every ablation is compared with a base measured right before it.
-          setTier(baseTier);
-          const localBase = await measure(`  (base again)`, {}, Math.ceil(o.frames / 2));
           let undo = null;
           if (a.custom) {
             undo = a.custom(game);
@@ -246,12 +290,15 @@ export async function runBench(hooks, opts = {}) {
             setTier(patchTier(baseTier, a.patch(baseTier)));
           }
           const row = await measure(a.label, { id: a.id });
-          row.baseGpuMs = localBase.gpuMs;
-          Object.assign(row, deltaRow(localBase, row));
-          entry.ablations.push(row);
           if (undo) undo();
+          setTier(baseTier);
+          const after = await measure('  (base again)');
+          const ref = (before.gpuMs + after.gpuMs) / 2;
+          row.baseGpuMs = r2(ref);
+          Object.assign(row, deltaRow({ gpuMs: ref, estFps: estimateFps(ref, 0) }, row));
+          entry.ablations.push(row);
+          before = after;
         }
-        setTier(baseTier);
       }
     }
   } finally {
@@ -277,18 +324,19 @@ export function printReport(result) {
     '',
   );
   for (const [room, entry] of Object.entries(result.rooms)) {
-    console.log(`\n=== ${room} ===`);
+    console.log(`\n=== ${room} ===   (60 fps needs <= 16.7 ms GPU, 45 fps <= 22 ms, 30 fps <= 33 ms)`);
     const tierRows = {};
     for (const [name, r] of Object.entries(entry.tiers)) {
       tierRows[name + (r.approx ? ' *' : '')] = {
         'GPU ms': r.gpuMs,
+        'run-to-run spread ms': r.spreadMs ?? '',
         'JS ms (GPU-free)': r.jsMs,
         'FPS it can hold': r.estFps,
         'draw calls': r.calls,
         triangles: r.tris,
       };
     }
-    console.log('Each quality tier (* = higher than the tier this page booted with: materials and shadow lights are fixed at boot, so treat as approximate; for exact numbers set Graphics in Settings and reload):');
+    console.log('Each quality tier, measured twice (forward, then backward) and averaged; a big spread means the GPU clock was wandering. (* = higher than the tier this page booted with: materials and shadow lights are fixed at boot, so treat as approximate; for exact numbers set Graphics in Settings and reload):');
     console.table(tierRows);
 
     const sec = entry.base.sections;
@@ -300,7 +348,7 @@ export function printReport(result) {
         if (v.gpuMs < 0.02 && v.calls === 0) return;
         secRows[k] = { 'GPU ms': v.gpuMs, '% of frame': Math.round((v.gpuMs / total) * 100), 'draw calls': v.calls, triangles: v.tris };
       });
-    console.log(`Where the time goes on "${entry.baseTier}" (sections never overlap; "other" = everything not listed, e.g. final blits and MSAA resolve):`);
+    console.log(`Where the time goes on "${entry.baseTier}" (sections never overlap; "other" = everything not listed, e.g. the final blits):`);
     console.table(secRows);
 
     if (entry.ablations.length) {
@@ -310,7 +358,7 @@ export function printReport(result) {
         .forEach((r) => {
           rows[r.label] = { 'GPU ms': r.gpuMs, 'saves ms': r1(r.savedMs), 'saves %': Math.round(r.savedPct), 'FPS it can hold': r.estFps, 'FPS gain': r1(r.fpsGain) };
         });
-      console.log(`Switching ONE feature off on "${entry.baseTier}" (base ~${entry.base.gpuMs} ms GPU, ~${entry.base.estFps} fps; each saving is vs. a base measured right before it). Biggest saving first:`);
+      console.log(`Switching ONE feature off on "${entry.baseTier}" (base ~${entry.base.gpuMs} ms GPU, ~${entry.base.estFps} fps; each saving is vs. the average of the two base runs on either side of it, because the GPU clock drifts). Biggest saving first:`);
       console.table(rows);
     }
   }

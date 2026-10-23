@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { summarizeFrames, estimateFps } from '../src/debug/GpuProfiler.js';
-import { ABLATIONS, patchTier, applicableAblations, deltaRow } from '../src/debug/Bench.js';
+import { ABLATIONS, patchTier, applicableAblations, deltaRow, averageRows } from '../src/debug/Bench.js';
 import { TIERS } from '../src/render/Quality.js';
 
 const seg = (label, gpuMs, calls = 0, tris = 0) => ({ label, gpuMs, cpuMs: 1, calls, tris });
@@ -83,5 +83,19 @@ describe('summarizeFrames trim', () => {
     const trimmed = summarizeFrames(frames, { trim: 0.1 });
     expect(trimmed.frames).toBe(18);
     expect(trimmed.gpuMs).toBeCloseTo(10);
+  });
+});
+
+describe('averageRows', () => {
+  it('averages two passes of one configuration and merges the section tables', () => {
+    const a = { gpuMs: 10, cpuMs: 4, jsMs: 2, calls: 100, tris: 1000, reliable: true, sections: { x: { gpuMs: 6, cpuMs: 1, calls: 10, tris: 100 } } };
+    const b = { gpuMs: 14, cpuMs: 6, jsMs: 4, calls: 100, tris: 1000, reliable: true, sections: { x: { gpuMs: 8, cpuMs: 1, calls: 10, tris: 100 }, y: { gpuMs: 2, cpuMs: 0, calls: 1, tris: 1 } } };
+    const m = averageRows(a, b);
+    expect(m.gpuMs).toBe(12);
+    expect(m.jsMs).toBe(3);
+    expect(m.spreadMs).toBe(4);
+    expect(m.sections.x.gpuMs).toBe(7);
+    expect(m.sections.y.gpuMs).toBe(1);
+    expect(m.estFps).toBeCloseTo(83.3, 1);
   });
 });

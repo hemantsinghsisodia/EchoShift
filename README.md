@@ -46,9 +46,9 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 | Tier | What you get |
 | --- | --- |
 | Low | The mobile default. SMAA, half-res bloom, 512px textures, thinner decor, no ambient occlusion, shadows or atmosphere, and a CSS filter for corruption glitches. |
-| Medium | SMAA, half-res SSAO, full-res bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
-| High | The desktop default. 4x MSAA, full-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
-| Ultra | Everything in High plus two shadow-casting key lights with 2048px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map. |
+| Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
+| High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
+| Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map. |
 | Auto | Starts on Low for touch devices and High for everything else, then watches the frame rate and steps down one tier at a time (never back up) when it stays under 50 fps. Stepping down from Ultra switches the floor reflection off. |
 
 Notes:
@@ -149,8 +149,21 @@ On the dev server, or on any build with `?debug=1` in the URL, `window.__echoDeb
 - `timeScale(x)` speeds up or slows down the simulation.
 - `god(true)` makes lasers harmless.
 - `spawnEcho()` ends the current cycle immediately.
+- `bench(opts?)` and `profile(opts?)` are the GPU profiler (below).
 
 `?debug=1` also shows an FPS and draw-call overlay.
+
+### GPU profiler (`__echoDebug.bench()`)
+
+Open the game with `?debug` in the URL, open the browser devtools console and run:
+
+```js
+await __echoDebug.bench()                      // current room: every tier + each feature switched off in turn (~2 min)
+await __echoDebug.bench({ rooms: [1, 5, 8] })  // several rooms (slower)
+await __echoDebug.profile()                    // just a per-pass breakdown of the current settings (~5 s)
+```
+
+It prints `console.table`s and returns the numbers as JSON (also in `window.__echoBenchResult`; `copy(JSON.stringify(__echoBenchResult))` puts it on the clipboard). It times every composer pass, the post effects, the shadow-map render and the floor reflection with `EXT_disjoint_timer_query_webgl2` (real GPU time); without that extension it falls back to `performance.now()` around `gl.finish()` and says so. Leave the tab in the foreground while it runs. Tiers higher than the one the page booted with are approximate (materials and shadow lights are fixed at boot), so for exact numbers choose the tier in Settings and reload first. Your tier, pixel ratio and room are restored afterwards.
 
 ## Credits
 

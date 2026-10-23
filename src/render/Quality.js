@@ -16,6 +16,7 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
  * smooths them. No tier uses MSAA any more (`msaaSamples` stays a knob): on an integrated GPU 4x MSAA on the
  * half-float HDR buffer cost 9-13 ms/frame at 1920x912 for almost no visible gain over SMAA.
  * `aoSamples` (optional) sets the SSAO tap count, `godRayScale` / `godRaySamples` (optional) the god-ray buffer scale and march length,
+ * `fullResDepth` (Ultra) keeps the normal/depth pre-pass at full resolution under half-res AO (the cones' soft fade reads it),
  * `wallClearcoat` the wall clear coat (boot-only; 0 makes walls plain standard material, which is a good chunk cheaper per pixel),
  * `anisotropy` the surface-texture filtering (boot-only).
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
@@ -104,6 +105,7 @@ export const TIERS = Object.freeze({
     bloom: Object.freeze({ resolutionScale: 1, levels: 6, lumaHalf: true }),
     ao: 'half',
     aoSamples: 16,
+    fullResDepth: true,
     // 2x1024 is visually identical to 2x2048 behind the PCF blur (radius 3) and costs 1.3 ms instead of 5.7 ms on an integrated GPU.
     shadows: Object.freeze({ count: 2, mapSize: 1024 }),
     godRays: true,

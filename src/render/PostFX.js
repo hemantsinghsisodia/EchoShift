@@ -192,7 +192,9 @@ export class PostFX {
     // The depth pre-pass comes first so light cones drawn by the RenderPass can sample it.
     let normalPass = null;
     if (tier.ao !== 'off') {
-      normalPass = new SceneNormalPass(scene, camera, { resolutionScale: tier.ao === 'half' ? 0.5 : 1 });
+      // The pre-pass depth is also what the light cones fade against: half resolution makes their soft edge slightly grainy
+      // where they meet geometry, so Ultra keeps it at full resolution (+0.5 ms) while the AO itself stays at half.
+      normalPass = new SceneNormalPass(scene, camera, { resolutionScale: tier.ao === 'half' && !tier.fullResDepth ? 0.5 : 1 });
       composer.addPass(normalPass);
     }
     composer.addPass(new RenderPass(scene, camera));

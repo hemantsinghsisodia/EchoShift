@@ -76,6 +76,11 @@ describe('tier presets', () => {
     expect(taps(TIERS.ultra)).toBeGreaterThanOrEqual(taps(TIERS.high));
   });
 
+  it('keeps the cone-fade depth pre-pass at full resolution only where there is budget (Ultra)', () => {
+    expect(TIERS.ultra.fullResDepth).toBe(true);
+    expect(TIERS.high.fullResDepth).toBeFalsy();
+  });
+
   it('keeps the god-ray march cheap and growing with the tier', () => {
     expect(TIERS.high.godRayScale).toBeLessThanOrEqual(0.5);
     expect(TIERS.high.godRaySamples).toBeLessThanOrEqual(48);

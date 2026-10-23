@@ -35,12 +35,14 @@ vec2 labPuv() {
  * pixels sample unrelated parts of the mirror image: dark lines with bright dashes beside them that crawl as you move. So the
  * normal blends toward the normal map sampled LAB_TILT_BLUR times coarser as a groove narrows on screen (per axis:
  * `grooveSoftWeight` in LineWiden.js, the same numbers): under ~2.5 px wide it is the blurred one, over ~5 px (close up) the
- * sharp one. LAB_GROOVE_TEXELS is the groove width in the 1k normal map. `labReflTilt` is that normal's tilt for the
+ * sharp one. LAB_GROOVE_TEXELS is the groove width in the 1k normal map. `labReflTilt` is the tilt for the reflection lookup; it
+ * comes from the coarse normal only, scaled by the sharpness weight and capped at LAB_TILT_MAX, so it can never tear the
  * reflection; it is declared everywhere (zero) so the reflection patch always compiles.
  * LAB_NORMAL_AA scales the Toksvig roughness boost applied to every textured panel (see the normal block in applyPanels).
  */
 const REFL_TILT_DECL = `#define LAB_NORMAL_AA 0.5
 #define LAB_TILT_BLUR 4.0
+#define LAB_TILT_MAX 0.06
 #define LAB_GROOVE_TEXELS 6.0
 #define LAB_GROOVE_SOFT_PX ${GROOVE_SOFT_PX.toFixed(2)}
 #define LAB_GROOVE_SHARP_PX ${GROOVE_SHARP_PX.toFixed(2)}
@@ -145,7 +147,14 @@ ${REFL_TILT_DECL}`)
             vec3 tM = vec3(mix(tN.xy, tS.xy, soft), 0.0);
             tM.z = sqrt(max(0.0, 1.0 - dot(tM.xy, tM.xy)));
             normal = normalize(mat3(viewMatrix) * normalize(T * tM.x + B * tM.y + N * tM.z));
-            labReflTilt = (normal - nonPerturbedNormal).xy;
+            // The mirror distortion is driven by the coarse normal only, scaled by the same sharpness weight, so it goes to zero
+            // where a groove is fading (a blend weight that changes across a groove would hand neighbouring pixels very different
+            // tilts and tear the reflected strips into zig-zags), and is capped so no groove can throw the lookup far.
+            vec3 tR = vec3(tS.xy * (1.0 - soft), 0.0);
+            tR.z = sqrt(max(0.0, 1.0 - dot(tR.xy, tR.xy)));
+            vec3 nR = normalize(mat3(viewMatrix) * normalize(T * tR.x + B * tR.y + N * tR.z));
+            vec2 rt = (nR - nonPerturbedNormal).xy;
+            labReflTilt = rt * min(1.0, LAB_TILT_MAX / max(length(rt), 1e-5));
           }
           #endif
         }`,
@@ -182,7 +191,7 @@ ${REFL_TILT_DECL}`)
         totalEmissiveRadiance += textureGrad(uEmissive, tuv, tGx, tGy).rgb * step(0.82, hsh) * 1.2;`,
       );
   };
-  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex7' : 'flat3'}`;
+  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex9' : 'flat3'}`;
   return mat;
 }
 

@@ -150,6 +150,11 @@ describe('floor reflection shader patch', () => {
     const block = src.slice(src.indexOf('#ifdef LAB_REFL_TILT'), src.indexOf('#endif', src.indexOf('#ifdef LAB_REFL_TILT')));
     expect(block).toContain('textureGrad(uSurfNormal, tuvN, nGx * LAB_TILT_BLUR');
     expect(block).toMatch(/normal = normalize\(mat3\(viewMatrix\)/);
+    // The mirror distortion comes from the coarse normal scaled to zero where the groove fades, and is capped, so the
+    // blend weight changing across a groove can never tear a reflected strip into zig-zags.
+    expect(block).toContain('tS.xy * (1.0 - soft)');
+    expect(block).toMatch(/labReflTilt = rt \* min\(1\.0, LAB_TILT_MAX/);
+    expect(src).toMatch(/#define LAB_TILT_MAX 0\.\d+/);
     expect(src).toContain(`#define LAB_GROOVE_SOFT_PX ${GROOVE_SOFT_PX.toFixed(2)}`);
     expect(src).toContain(`#define LAB_GROOVE_SHARP_PX ${GROOVE_SHARP_PX.toFixed(2)}`);
   });

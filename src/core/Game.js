@@ -37,6 +37,8 @@ export class Game {
     this.sim = new Simulation({ bus: this.bus });
     this.graphicsSetting = this.settings.graphics;
     this.tier = resolveTier(this.graphicsSetting, { touch: isTouchDevice() });
+    /** The tier the page booted with: textures, materials and the shadow-light pool are fixed to it (see debug bench). */
+    this.bootTier = this.tier;
     this.adaptive = new AdaptiveQuality(this.tier.name, {
       enabled: this.graphicsSetting === 'auto',
       startupGrace: ADAPTIVE_GRACE_S,

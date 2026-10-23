@@ -204,18 +204,22 @@ export class PostFX {
       );
     }
 
-    const bloom = new BloomEffect({
-      mipmapBlur: true,
-      luminanceThreshold: BLOOM_THRESHOLD,
-      luminanceSmoothing: 0.35,
-      intensity: 1.55,
-      radius: 0.85,
-      levels: tier.bloom.levels,
-      resolutionScale: tier.bloom.resolutionScale,
-    });
-    useValueThreshold(bloom);
+    // `tier.bloom` null drops bloom (and the lens dirt that rides on it); only the debug bench ablates it.
+    let bloom = null;
+    if (tier.bloom) {
+      bloom = new BloomEffect({
+        mipmapBlur: true,
+        luminanceThreshold: BLOOM_THRESHOLD,
+        luminanceSmoothing: 0.35,
+        intensity: 1.55,
+        radius: 0.85,
+        levels: tier.bloom.levels,
+        resolutionScale: tier.bloom.resolutionScale,
+      });
+      useValueThreshold(bloom);
+      effects.push(bloom);
+    }
     this.bloom = bloom;
-    effects.push(bloom);
 
     this.godRays = null;
     if (tier.godRays) {
@@ -235,7 +239,7 @@ export class PostFX {
       effects.push(this.godRays);
     }
 
-    if (tier.filmFx) {
+    if (tier.filmFx && bloom) {
       this.dirt ??= createDirtTexture();
       effects.push(new LensDirtEffect(bloom.texture, this.dirt));
     }

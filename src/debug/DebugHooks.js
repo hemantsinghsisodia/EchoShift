@@ -1,5 +1,6 @@
 import { Autopilot } from './Autopilot.js';
 import { SOLUTIONS } from './solutions.js';
+import { runBench } from './Bench.js';
 
 /**
  * window.__echoDebug - developer console helpers (dev server or ?debug=1).
@@ -11,6 +12,8 @@ import { SOLUTIONS } from './solutions.js';
  *   timeScale(x)  speed up / slow down the simulation
  *   god(on)       ignore lasers
  *   spawnEcho()   end the current echo cycle immediately
+ *   bench(opts?)  GPU profile: every tier + each feature switched off in turn (async, ~1 min per room; see Bench.js)
+ *   profile(opts?) GPU profile of the current settings only (per-pass ms, draw calls, triangles)
  */
 export function attachDebugHooks(game) {
   const sim = game.sim;
@@ -64,6 +67,17 @@ export function attachDebugHooks(game) {
     god(on = true) {
       sim.godMode = !!on;
       return sim.godMode;
+    },
+    /**
+     * Async GPU benchmark. Options: { rooms: [1, 5, 8], frames: 60, warmup: 12, tiers: ['medium','high','ultra'], ablations: true }.
+     * Prints console tables and returns the data (also kept in window.__echoBenchResult).
+     */
+    bench(opts = {}) {
+      return runBench({ game, ensurePlaying, gotoRoom: (n) => api.goto(n) }, opts);
+    },
+    /** Quick per-pass profile of the current tier and room (no tier switching, no ablations). */
+    profile(opts = {}) {
+      return runBench({ game, ensurePlaying, gotoRoom: (n) => api.goto(n) }, { tiers: [], ablations: false, ...opts });
     },
     spawnEcho() {
       if (!sim.recorder.active) return false;

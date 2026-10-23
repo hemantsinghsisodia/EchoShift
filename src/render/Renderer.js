@@ -3,6 +3,7 @@ import { isTouchDevice } from '../core/device.js';
 import { pixelRatioFor, resolveTier } from './Quality.js';
 import { PostFX, TONE_EXPOSURE } from './PostFX.js';
 import { LabEnvironment } from './LabEnvironment.js';
+import { HeightFog } from './HeightFog.js';
 
 export const FOG_COLOR = 0x05060d;
 
@@ -24,7 +25,8 @@ export class Renderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(FOG_COLOR);
-    this.scene.fog = new THREE.FogExp2(FOG_COLOR, 0.03);
+    // Denser near the floor on atmosphere tiers (Medium+); strength 0 is the plain exponential fog.
+    this.scene.fog = new HeightFog(FOG_COLOR, 0.03, tier.atmosphere ? 1 : 0);
 
     // Shadow maps exist only on tiers that ask for them. PCFSoftShadowMap was removed in three r184+;
     // PCFShadowMap is the soft (Vogel-disk filtered) variant, softened further by light.shadow.radius.
@@ -62,6 +64,7 @@ export class Renderer {
     }
     this.post.applyTier(tier);
     this.post.setSize(window.innerWidth, window.innerHeight);
+    this.scene.fog.strength = tier.atmosphere ? 1 : 0;
   }
 
   /** Ease the colour grade toward a room's accent colour and re-bake the reflection environment for it. */
@@ -81,6 +84,11 @@ export class Renderer {
       if (!o.material) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true;
     });
+  }
+
+  /** Shine god rays from a mask mesh (or null); only drawn on tiers with god rays. */
+  setGodRaySource(mesh) {
+    this.post.setGodRaySource(mesh);
   }
 
   /** Start/stop the GPU corruption glitch. Returns false on Low, where the CSS filter is used instead. */

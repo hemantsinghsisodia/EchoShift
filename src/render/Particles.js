@@ -1,7 +1,10 @@
 import * as THREE from 'three';
+import { coneVolume } from './LightCones.js';
 
 const DUST = 700;
 const BURST = 900;
+/** Cone volumes the dust shader can light up at once (the current room's ceiling lights, nodes and furnaces). */
+export const MAX_DUST_CONES = 10;
 
 /** Ambient dust (GPU-animated) plus a pooled CPU burst system for sparks and echo effects. */
 export class Particles {
@@ -25,6 +28,10 @@ export class Particles {
         uScale: { value: 14 * pixelRatio },
         uColor: { value: new THREE.Color(0.45, 0.6, 1.0) },
         uFade: { value: 1 },
+        uLit: { value: 0 },
+        uConeCount: { value: 0 },
+        uConeA: { value: Array.from({ length: MAX_DUST_CONES }, () => new THREE.Vector4()) },
+        uConeB: { value: Array.from({ length: MAX_DUST_CONES }, () => new THREE.Vector4()) },
       },
       vertexShader: /* glsl */ `
         attribute float seed;
@@ -32,14 +39,42 @@ export class Particles {
         uniform vec3 uCenter;
         uniform vec3 uSize;
         uniform float uScale;
+        uniform float uLit;
+        uniform int uConeCount;
+        uniform vec4 uConeA[${MAX_DUST_CONES}]; // tip centre xyz, height
+        uniform vec4 uConeB[${MAX_DUST_CONES}]; // base radius, colour rgb
         varying float vSeed;
+        varying float vLit;
+        varying vec3 vTint;
         void main() {
           vec3 p = position;
           p.y = fract(p.y + 0.5 + uTime * 0.008 * (0.3 + seed)) - 0.5;
           p.x += sin(uTime * 0.25 + seed * 40.0) * 0.015;
           p.z += cos(uTime * 0.21 + seed * 23.0) * 0.015;
-          vec4 mv = modelViewMatrix * vec4(uCenter + p * uSize, 1.0);
-          gl_PointSize = (0.5 + seed * 1.2) * uScale / max(1.0, -mv.z);
+          // Lit tiers: a slow curl on top of the base drift.
+          p.x += uLit * sin(uTime * 0.07 + p.y * 9.0 + seed * 6.0) * 0.012;
+          p.z += uLit * cos(uTime * 0.06 + p.y * 7.0 + seed * 9.0) * 0.012;
+          vec3 wp = uCenter + p * uSize;
+          float lit = 0.0;
+          vec3 tint = vec3(0.0);
+          if (uLit > 0.5) {
+            // Mirrors coneInfluence() in LightCones.js.
+            for (int i = 0; i < ${MAX_DUST_CONES}; i++) {
+              if (i >= uConeCount) break;
+              vec4 a = uConeA[i];
+              vec4 b = uConeB[i];
+              float t = (a.y - wp.y) / a.w;
+              float r = b.x * t;
+              float d = length(wp.xz - a.xz);
+              float inside = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.85, 1.0, t)) * (1.0 - smoothstep(0.55, 1.0, d / max(r, 1e-3)));
+              lit += inside;
+              tint += b.yzw * inside;
+            }
+          }
+          vTint = tint / max(lit, 1e-3);
+          vLit = min(lit, 1.0);
+          vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+          gl_PointSize = (0.5 + seed * 1.2) * (1.0 + 0.5 * vLit) * uScale / max(1.0, -mv.z);
           vSeed = seed;
           gl_Position = projectionMatrix * mv;
         }
@@ -49,10 +84,16 @@ export class Particles {
         uniform float uTime;
         uniform float uFade;
         varying float vSeed;
+        varying float vLit;
+        varying vec3 vTint;
         void main() {
           float d = length(gl_PointCoord - 0.5);
-          float a = (1.0 - smoothstep(0.0, 0.5, d)) * (0.18 + 0.14 * sin(uTime * 1.5 + vSeed * 30.0)) * uFade;
-          gl_FragColor = vec4(uColor * a, a);
+          float tw = 0.18 + 0.14 * sin(uTime * 1.5 + vSeed * 30.0);
+          // Motes inside a shaft glint: brighter, tinted by the light, with a gentle extra twinkle.
+          tw += vLit * 0.2 * (0.5 + 0.5 * sin(uTime * 2.7 + vSeed * 91.0));
+          float a = (1.0 - smoothstep(0.0, 0.5, d)) * tw * (1.0 + 1.3 * vLit) * uFade;
+          vec3 col = mix(uColor, mix(vTint, vec3(1.0), 0.45), vLit * 0.8);
+          gl_FragColor = vec4(col * a, a);
         }
       `,
       transparent: true,
@@ -113,6 +154,34 @@ export class Particles {
     this.burstPoints.frustumCulled = false;
     scene.add(this.burstPoints);
     this.tmpColor = new THREE.Color();
+    this.coneTmp = new THREE.Vector3();
+  }
+
+  /** Atmosphere tiers (Medium+) light the dust inside light cones; Low keeps the plain dust. */
+  setLit(on) {
+    this.dustMat.uniforms.uLit.value = on ? 1 : 0;
+    if (!on) this.dustMat.uniforms.uConeCount.value = 0;
+  }
+
+  /**
+   * Hand the dust shader the cones currently lit in the room (visible cone meshes, up to
+   * MAX_DUST_CONES). Call once per frame; a no-op when lit dust is off.
+   */
+  setCones(cones) {
+    const u = this.dustMat.uniforms;
+    if (u.uLit.value < 0.5) return;
+    let n = 0;
+    for (const mesh of cones) {
+      if (n >= MAX_DUST_CONES) break;
+      if (!mesh.visible) continue;
+      mesh.getWorldPosition(this.coneTmp);
+      const v = coneVolume(this.coneTmp, mesh.scale);
+      u.uConeA.value[n].set(v.x, v.topY, v.z, v.height);
+      const c = mesh.material.uniforms.uColor.value;
+      u.uConeB.value[n].set(v.radius, c.r, c.g, c.b);
+      n++;
+    }
+    u.uConeCount.value = n;
   }
 
   setRoom(room) {

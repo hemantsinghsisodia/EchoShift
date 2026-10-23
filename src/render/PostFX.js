@@ -4,6 +4,8 @@ import {
   BloomEffect,
   EffectComposer,
   EffectPass,
+  GodRaysEffect,
+  KernelSize,
   LUT3DEffect,
   NoiseEffect,
   NormalPass,
@@ -16,6 +18,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { AccentGradeEffect, LensDirtEffect, LensEffect, createDirtTexture, createGradeLut } from './PostEffects.js';
+import { setConeLook, setConeResolution } from './LightCones.js';
 
 /**
  * Tone mapper and exposure. ACES Filmic won an A/B against AgX and Neutral: AgX lifts the blacks
@@ -27,17 +30,41 @@ export const TONE_EXPOSURE = 1.2;
 
 /** Seconds-scale smoothing for the room accent tint: ~98% of the way after one second. */
 const ACCENT_RATE = 4;
+/** God ray fade rate (1/s): a room's rays swell in over about a second and fade out when you leave. */
+const GOD_RAY_RATE = 2.2;
 
 /**
- * Normal pass that skips anything that should not occlude: transparent meshes (glass, Echo
- * holograms, light cones), particles and lines. Hidden objects stay in the depth buffer only if
- * they wrote depth, so soft additive effects never darken their surroundings.
+ * God rays whose light source can be swapped per room and that skip all their work (the mask
+ * render, blur and radial march) while no source is active.
+ */
+class SwitchableGodRays extends GodRaysEffect {
+  update(renderer, inputBuffer, deltaTime) {
+    if (this.active) super.update(renderer, inputBuffer, deltaTime);
+  }
+}
+
+/**
+ * Normal + depth pre-pass that skips anything that should not occlude: transparent meshes (glass,
+ * Echo holograms, light cones), particles and lines. Hidden objects stay in the depth buffer only
+ * if they wrote depth, so soft additive effects never darken their surroundings. It runs before
+ * the main RenderPass, so its depth texture is what the light cones read for their soft fade
+ * (the main pass's own depth cannot be sampled while it is being drawn into).
  */
 class SceneNormalPass extends NormalPass {
   constructor(scene, camera, options) {
-    super(scene, camera, options);
+    const renderTarget = new THREE.WebGLRenderTarget(1, 1, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthTexture: new THREE.DepthTexture(1, 1),
+    });
+    renderTarget.texture.name = 'NormalPass.Target';
+    super(scene, camera, { ...options, renderTarget });
     this.scene = scene;
     this.hidden = [];
+  }
+
+  get depthTexture() {
+    return this.renderTarget.depthTexture;
   }
 
   static skips(o) {
@@ -55,12 +82,8 @@ class SceneNormalPass extends NormalPass {
         hidden.push(o);
       }
     });
-    // The main RenderPass already drew this frame's shadow maps; don't redraw them for the override-material pass.
-    const shadowMap = renderer.shadowMap;
-    const autoUpdate = shadowMap.autoUpdate;
-    shadowMap.autoUpdate = false;
+    // (NormalPass skips the shadow-map update; the main RenderPass draws the shadows with every caster visible.)
     super.render(renderer, inputBuffer, outputBuffer, deltaTime, stencilTest);
-    shadowMap.autoUpdate = autoUpdate;
     for (const o of hidden) o.visible = true;
     hidden.length = 0;
   }
@@ -69,8 +92,8 @@ class SceneNormalPass extends NormalPass {
 /**
  * Cinematic post-processing chain built on pmndrs `postprocessing`. Owned by Renderer.
  *
- *   RenderPass -> [NormalPass] -> EffectPass(lens/corruption, SSAO, bloom, lens dirt, tone map,
- *   LUT grade, accent tint, vignette, film grain) -> [SMAA]
+ *   [NormalPass] -> RenderPass -> EffectPass(lens/corruption, SSAO, bloom, god rays, lens dirt,
+ *   tone map, LUT grade, accent tint, vignette, film grain) -> [SMAA]
  *
  * Which effects exist depends on the quality tier; `applyTier` rebuilds the passes live.
  * Emissives are unlit HDR colours (>1) so they clear the bloom luminance threshold.
@@ -93,6 +116,12 @@ export class PostFX {
     this.lens = null;
     this.accentFx = null;
     this.corruptOn = false;
+    this.godRays = null;
+    this.godRayMesh = null;
+    this.godRayWant = null;
+    this.godRayLevel = 0;
+    this.godRayPower = 1;
+    this.godRayPlaceholder = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
     this.build();
   }
 
@@ -114,6 +143,12 @@ export class PostFX {
     this.disposePasses();
     composer.multisampling = tier.msaaSamples;
 
+    // The depth pre-pass comes first so light cones drawn by the RenderPass can sample it.
+    let normalPass = null;
+    if (tier.ao !== 'off') {
+      normalPass = new SceneNormalPass(scene, camera, { resolutionScale: tier.ao === 'half' ? 0.5 : 1 });
+      composer.addPass(normalPass);
+    }
     composer.addPass(new RenderPass(scene, camera));
 
     const effects = [];
@@ -127,8 +162,6 @@ export class PostFX {
 
     if (tier.ao !== 'off') {
       const half = tier.ao === 'half';
-      const normalPass = new SceneNormalPass(scene, camera, { resolutionScale: half ? 0.5 : 1 });
-      composer.addPass(normalPass);
       effects.push(
         new SSAOEffect(camera, normalPass.texture, {
           blendFunction: BlendFunction.MULTIPLY,
@@ -160,6 +193,24 @@ export class PostFX {
     });
     effects.push(bloom);
 
+    this.godRays = null;
+    if (tier.godRays) {
+      this.godRays = new SwitchableGodRays(camera, this.godRayMesh ?? this.godRayPlaceholder, {
+        blendFunction: BlendFunction.SCREEN,
+        samples: 48,
+        density: 0.95,
+        decay: 0.94,
+        weight: 0.22,
+        exposure: 0.3,
+        clampMax: 0.5,
+        resolutionScale: 0.5,
+        kernelSize: KernelSize.SMALL,
+      });
+      this.godRays.active = false;
+      this.godRays.blendMode.opacity.value = 0;
+      effects.push(this.godRays);
+    }
+
     if (tier.filmFx) {
       this.dirt ??= createDirtTexture();
       effects.push(new LensDirtEffect(bloom.texture, this.dirt));
@@ -190,6 +241,16 @@ export class PostFX {
 
     const size = this.renderer.getSize(new THREE.Vector2());
     composer.setSize(size.x, size.y);
+
+    // Soft, animated light shafts (Medium+); the depth fade needs the pre-pass depth, so it is off without one.
+    setConeLook({ soft: tier.atmosphere, depth: normalPass?.depthTexture ?? null, camera });
+    this.syncConeResolution();
+  }
+
+  /** The cones' soft fade turns gl_FragCoord into a depth-texture UV with the drawing buffer size. */
+  syncConeResolution() {
+    const buffer = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    setConeResolution(buffer.x, buffer.y);
   }
 
   /** Live-apply a tier: rebuild the passes (cheap relative to a frame) and re-size them. */
@@ -201,6 +262,16 @@ export class PostFX {
 
   setSize(width, height) {
     this.composer.setSize(width, height);
+    this.syncConeResolution();
+  }
+
+  /**
+   * Shine god rays from `mesh` (a mask mesh from GodRaySources, or null for none). The old source
+   * fades out before the new one swells in. Visually a no-op on tiers without god rays; the source
+   * is remembered across tier switches.
+   */
+  setGodRaySource(mesh) {
+    this.godRayWant = mesh;
   }
 
   /** Ease the colour grade toward a room's accent colour (hex or THREE.Color); the first call snaps. */
@@ -225,6 +296,17 @@ export class PostFX {
   render(dt) {
     this.accent.lerp(this.accentTarget, 1 - Math.exp(-ACCENT_RATE * dt));
     if (this.accentFx) this.accentFx.tint.copy(this.accent);
+    const rays = this.godRays;
+    if (rays) {
+      if (this.godRayWant !== this.godRayMesh && this.godRayLevel < 0.01) {
+        this.godRayMesh = this.godRayWant;
+        if (this.godRayMesh) rays.lightSource = this.godRayMesh;
+      }
+      const want = this.godRayMesh && this.godRayMesh === this.godRayWant ? 1 : 0;
+      this.godRayLevel += (want - this.godRayLevel) * (1 - Math.exp(-GOD_RAY_RATE * dt));
+      rays.active = this.godRayMesh !== null && this.godRayLevel > 0.005;
+      rays.blendMode.opacity.value = rays.active ? this.godRayLevel * this.godRayPower * (this.godRayMesh.userData.strength ?? 1) : 0;
+    }
     this.composer.render(dt);
   }
 }

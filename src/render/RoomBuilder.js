@@ -215,7 +215,7 @@ export function buildLabGeometry(sim, mats, geos) {
       group.add(sign);
       info.signs.push(sign);
       const beam = createLightCone(geos, coneMat(COLORS.white), { x: room.origin.x, y: h - 0.05, z: room.origin.z }, h, 2.2);
-      beam.material = createConeMaterial(COLORS.white, 0.45);
+      beam.material = createConeMaterial(COLORS.white, 0.45, 1.15);
       group.add(beam);
       info.cones.push(beam);
     }

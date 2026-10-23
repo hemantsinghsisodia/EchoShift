@@ -6,9 +6,10 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
 
 /**
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
- * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx and bloom; LightRig consumes
- * shadows (the spot pool is sized once at boot); godRays and planarFloor are declared for later
- * phases. Low/Medium use SMAA instead of MSAA.
+ * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx, godRays and bloom; LightRig
+ * consumes shadows (the spot pool is sized once at boot); `atmosphere` switches on the soft animated
+ * light shafts, lit dust and height fog (Medium+); planarFloor is declared for a later phase.
+ * Low/Medium use SMAA instead of MSAA.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
 export const TIERS = Object.freeze({
@@ -23,6 +24,7 @@ export const TIERS = Object.freeze({
     ao: 'off',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),
     godRays: false,
+    atmosphere: false,
     filmFx: false,
     textureSize: '512',
     decorDensity: 0.6,
@@ -40,6 +42,7 @@ export const TIERS = Object.freeze({
     ao: 'half',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),
     godRays: false,
+    atmosphere: true,
     filmFx: false,
     textureSize: '1k',
     decorDensity: 1,
@@ -57,6 +60,7 @@ export const TIERS = Object.freeze({
     ao: 'full',
     shadows: Object.freeze({ count: 1, mapSize: 1024 }),
     godRays: true,
+    atmosphere: true,
     filmFx: true,
     textureSize: '1k',
     decorDensity: 1,
@@ -74,6 +78,7 @@ export const TIERS = Object.freeze({
     ao: 'full',
     shadows: Object.freeze({ count: 2, mapSize: 2048 }),
     godRays: true,
+    atmosphere: true,
     filmFx: true,
     textureSize: '1k',
     decorDensity: 1,

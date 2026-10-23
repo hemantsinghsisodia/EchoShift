@@ -11,6 +11,8 @@ import { createObjectView, createWireView, createNodeConeMaterials } from './Obj
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
 import { HunterView } from './HunterView.js';
+import { coneShared } from './LightCones.js';
+import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
 import { FLAG_WALKING } from '../player/Player.js';
 
 /**
@@ -61,6 +63,13 @@ export class SceneView {
     }
 
     this.particles = new Particles(this.scene, renderer.pixelRatio);
+    this.particles.setLit(renderer.tier.atmosphere);
+    // Light-mask meshes for the god rays (never in the scene), and the current room's cones that light the dust.
+    this.godRayMeshes = sim.rooms.map((room) => {
+      const spec = pickGodRaySource(room);
+      return spec ? createGodRayMesh(this.geos, spec) : null;
+    });
+    this.dustCones = [];
     this.shake = new CameraShake();
     this.endingFx = new EndingFX({
       lightRig: this.lightRig,
@@ -152,9 +161,10 @@ export class SceneView {
     bus.on('room:reset', () => this.clearEchoViews());
   }
 
-  /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only). */
+  /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only), lit dust. */
   applyTier(tier) {
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
+    this.particles.setLit(tier.atmosphere);
   }
 
   distToPlayer(p) {
@@ -167,6 +177,12 @@ export class SceneView {
     this.lightRig.assign(info[index], info[index + 1]);
     this.particles.setRoom(this.sim.rooms[index]);
     this.renderer.setRoomAccent(COLORS[this.sim.rooms[index].cfg.accent] ?? COLORS.blue);
+    this.renderer.setGodRaySource(this.godRayMeshes[index]);
+    // Ceiling lights / escape beam plus each node and furnace shaft of this room light the dust.
+    this.dustCones = [
+      ...info[index].cones,
+      ...this.views[index].flatMap((v) => [v.cone, v.coneLit, v.coneGreen].filter(Boolean)),
+    ];
     this.visibleRoom = index;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
     info.forEach((ri, i) => {
@@ -238,9 +254,13 @@ export class SceneView {
     this.syncEchoes(time, alpha, dt);
     this.timelineGhost?.syncPreview();
     this.lightRig.update(time);
+    coneShared.uTime.value = time;
+    this.particles.setCones(this.dustCones);
     this.particles.update(dt, time);
     const ending = this.sim.state === 'ending' || this.sim.state === 'escaped';
     this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null);
+    // God rays die with the lab's power (the reactor's rays go out as the lights fail).
+    this.renderer.post.godRayPower = Math.max(0, this.lightRig.power) * (1 - this.lightRig.emergency);
     this.lab.pitMat.uniforms.uTime.value = time;
     this.decor?.update(time);
     this.renderer.render(dt);

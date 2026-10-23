@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { BloomEffect } from 'postprocessing';
 import { createMaterials, glassMaterial, litMaterial } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
-import { BLOOM_THRESHOLD, useValueThreshold } from '../src/render/PostFX.js';
+import { BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
 import { NeonToneMapEffect } from '../src/render/PostEffects.js';
 import { createLightCone } from '../src/render/LightCones.js';
 import { NO_REFLECTION_LAYER } from '../src/render/FloorReflector.js';
@@ -91,6 +91,21 @@ describe('bloom threshold', () => {
     const src = bloom.luminanceMaterial.fragmentShader;
     expect(src).not.toContain('luminance(texel.rgb)');
     expect(src).toContain('max(texel.r,max(texel.g,texel.b))');
+  });
+});
+
+describe('half-resolution bloom luminance', () => {
+  it('thresholds each full-resolution texel before averaging, at half the pixels', () => {
+    const bloom = new BloomEffect({ luminanceThreshold: BLOOM_THRESHOLD, luminanceSmoothing: 0.35 });
+    useValueThreshold(bloom);
+    expect(useHalfResLuminance(bloom)).toBe(true);
+    const mat = bloom.luminanceMaterial;
+    // Four taps, each thresholded by the strongest channel, then averaged (a thin bright line keeps its energy).
+    expect(mat.fragmentShader.match(/lumaTap\(vUv/g)).toHaveLength(4);
+    expect(mat.fragmentShader).toContain('smoothstep(threshold,threshold+smoothing,l)');
+    expect(mat.uniforms.uTexel.value).toBeInstanceOf(THREE.Vector2);
+    expect(bloom.luminancePass.resolution.scale).toBe(0.5);
+    expect(bloom.luminancePass.halfRes).toBe(true);
   });
 });
 

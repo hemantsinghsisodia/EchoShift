@@ -138,6 +138,10 @@ export class GpuProfiler {
           this.wrap(fx.depthDownsamplingPass, 'render', 'fx:SSAO.downsample');
           this.wrap(fx.ssaoPass, 'render', 'fx:SSAO.occlusion');
         }
+        if (fx.luminancePass && fx.mipmapBlurPass) {
+          this.wrap(fx.luminancePass, 'render', 'fx:Bloom.luminance');
+          this.wrap(fx.mipmapBlurPass, 'render', 'fx:Bloom.mipmaps');
+        }
       }
     });
     this.wrap(composer, 'blitDepthBuffer', 'depthBlit');

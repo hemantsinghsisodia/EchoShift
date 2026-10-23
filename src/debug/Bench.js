@@ -120,8 +120,39 @@ export async function runBench(hooks, opts = {}) {
     };
   };
 
+  const setRatio = (ratio) => {
+    renderer.pixelRatio = ratio;
+    webgl.setPixelRatio(ratio);
+    for (const fn of renderer.pixelRatioListeners) fn(ratio);
+    renderer.applySize();
+  };
+
+  /**
+   * JS/driver cost of one frame with the GPU out of the picture: the drawing buffer is shrunk to ~1% of its
+   * pixels so nothing waits on the GPU, and the frame is timed on the CPU only. (The per-pass `cpu` numbers of
+   * a normal run include time blocked waiting for a busy GPU, so they overstate it.)
+   */
+  const measureJs = async (frames = 30) => {
+    const keep = renderer.pixelRatio;
+    setRatio(0.1);
+    for (let i = 0; i < 8; i++) {
+      game.render(1, 1 / 60);
+      await yieldTask();
+    }
+    const times = [];
+    for (let i = 0; i < frames; i++) {
+      const t0 = performance.now();
+      game.render(1, 1 / 60);
+      times.push(performance.now() - t0);
+      await yieldTask();
+    }
+    setRatio(keep);
+    times.sort((a, b) => a - b);
+    return r2(times[Math.floor(times.length / 2)]);
+  };
+
   /** Measure the currently applied configuration. */
-  const measure = async (label, extra = {}, frames = o.frames) => {
+  const measure = async (label, extra = {}, frames = o.frames, withJs = false) => {
     // Warm up for at least o.warmup frames AND ~0.7 s: the first frames compile shaders and an integrated GPU needs
     // that long under load to reach its steady clock speed, which would otherwise make early rows look slower.
     const warmStart = performance.now();
@@ -151,11 +182,13 @@ export async function runBench(hooks, opts = {}) {
     for (const [k, v] of Object.entries(sum.sections)) {
       sections[k] = { gpuMs: r2(v.gpuMs), cpuMs: r2(v.cpuMs), calls: Math.round(v.calls), tris: Math.round(v.tris) };
     }
+    const jsMs = withJs ? await measureJs() : null;
     const row = {
       label,
       gpuMs: r2(sum.gpuMs),
       cpuMs: r2(sum.cpuMs),
-      estFps: r1(estimateFps(sum.gpuMs, sum.cpuMs)),
+      jsMs,
+      estFps: r1(estimateFps(sum.gpuMs, jsMs ?? 0)),
       calls: Math.round(sum.calls),
       tris: Math.round(sum.tris),
       buffer: `${size.x}x${size.y}`,
@@ -163,7 +196,7 @@ export async function runBench(hooks, opts = {}) {
       reliable: !profiler.disjoint && sum.unresolved === 0,
       ...extra,
     };
-    say(`  ${label.padEnd(44)} gpu ${row.gpuMs.toFixed(2).padStart(7)} ms  cpu ${row.cpuMs.toFixed(2).padStart(6)} ms  ~${String(row.estFps).padStart(6)} fps  calls ${row.calls}`);
+    say(`  ${label.padEnd(44)} gpu ${row.gpuMs.toFixed(2).padStart(7)} ms  js ${jsMs === null ? '   -  ' : jsMs.toFixed(2).padStart(6)} ms  ~${String(row.estFps).padStart(6)} fps  calls ${row.calls}`);
     return row;
   };
 
@@ -192,12 +225,12 @@ export async function runBench(hooks, opts = {}) {
         if (!tier) continue;
         setTier(tier);
         const approx = TIER_ORDER.indexOf(name) > bootRank;
-        entry.tiers[name] = await measure(`tier ${name}${approx ? ' (approx, see note)' : ''}`, { approx });
+        entry.tiers[name] = await measure(`tier ${name}${approx ? ' (approx, see note)' : ''}`, { approx }, o.frames, true);
       }
 
       const baseTier = o.ablationTier ? TIERS[o.ablationTier] : startTier;
       setTier(baseTier);
-      entry.base = await measure(`BASE ${baseTier.name}`);
+      entry.base = await measure(`BASE ${baseTier.name}`, {}, o.frames, true);
       entry.baseTier = baseTier.name;
 
       if (o.ablations) {
@@ -249,7 +282,7 @@ export function printReport(result) {
     for (const [name, r] of Object.entries(entry.tiers)) {
       tierRows[name + (r.approx ? ' *' : '')] = {
         'GPU ms': r.gpuMs,
-        'JS ms': r.cpuMs,
+        'JS ms (GPU-free)': r.jsMs,
         'FPS it can hold': r.estFps,
         'draw calls': r.calls,
         triangles: r.tris,

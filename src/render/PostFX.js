@@ -40,6 +40,30 @@ export function useValueThreshold(bloom) {
   material.needsUpdate = true;
 }
 
+/**
+ * Run bloom's luminance pass at half resolution without losing thin neon lines: the full-resolution pass was
+ * ~1.1 ms of pure bandwidth (half-float in and out) on an integrated GPU. The shader thresholds each of the four
+ * full-resolution texels a half-resolution pixel covers and then averages them, so a 1-2 px bright line keeps
+ * its energy exactly as it did when the threshold ran at full resolution and the mip chain averaged it down.
+ */
+export function useHalfResLuminance(bloom) {
+  const pass = bloom.luminancePass;
+  const material = pass.fullscreenMaterial;
+  const start = material.fragmentShader.indexOf('varying vec2 vUv;void main()');
+  if (start < 0) return false;
+  material.fragmentShader =
+    material.fragmentShader.slice(0, start) +
+    `uniform vec2 uTexel;
+varying vec2 vUv;
+vec4 lumaTap(vec2 uv){vec4 t=texture2D(inputBuffer,uv);float l=max(t.r,max(t.g,t.b));return t*smoothstep(threshold,threshold+smoothing,l);}
+void main(){vec2 o=uTexel*0.5;gl_FragColor=(lumaTap(vUv+vec2(-o.x,-o.y))+lumaTap(vUv+vec2(o.x,-o.y))+lumaTap(vUv+vec2(-o.x,o.y))+lumaTap(vUv+vec2(o.x,o.y)))*0.25;}`;
+  material.uniforms.uTexel = { value: new THREE.Vector2(1, 1) };
+  material.needsUpdate = true;
+  pass.resolution.scale = 0.5;
+  pass.halfRes = true;
+  return true;
+}
+
 /** Seconds-scale smoothing for the room accent tint: ~98% of the way after one second. */
 const ACCENT_RATE = 4;
 /** God ray fade rate (1/s): a room's rays swell in over about a second and fade out when you leave. */
@@ -219,6 +243,7 @@ export class PostFX {
         resolutionScale: tier.bloom.resolutionScale,
       });
       useValueThreshold(bloom);
+      if (tier.bloom.lumaHalf) useHalfResLuminance(bloom);
       effects.push(bloom);
     }
     this.bloom = bloom;
@@ -273,6 +298,7 @@ export class PostFX {
 
     const size = this.renderer.getSize(new THREE.Vector2());
     composer.setSize(size.x, size.y);
+    this.syncBloomTexel();
 
     // Soft, animated light shafts (Medium+); the depth fade needs the pre-pass depth, so it is off without one.
     setConeLook({ soft: tier.atmosphere, depth: normalPass?.depthTexture ?? null, camera });
@@ -295,6 +321,15 @@ export class PostFX {
   setSize(width, height) {
     this.composer.setSize(width, height);
     this.syncConeResolution();
+    this.syncBloomTexel();
+  }
+
+  /** The half-resolution luminance shader reads four full-resolution texels: tell it the texel size of the input. */
+  syncBloomTexel() {
+    const uniform = this.bloom?.luminancePass?.halfRes ? this.bloom.luminancePass.fullscreenMaterial.uniforms.uTexel : null;
+    if (!uniform) return;
+    const buffer = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    uniform.value.set(1 / buffer.x, 1 / buffer.y);
   }
 
   /**

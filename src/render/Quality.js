@@ -6,12 +6,14 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
 
 /**
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
- * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx, godRays and bloom; LightRig
+ * build. Post-processing (PostFX) consumes msaaSamples, smaa, smaaPreset, ao, filmFx, godRays and bloom; LightRig
  * consumes shadows (the spot pool is sized once at boot); `atmosphere` switches on the soft animated
  * light shafts, lit dust and height fog (Medium+); `physicalMaterials` (High+, boot-only) builds the
  * metals and blocks as MeshPhysicalMaterial with a clearcoat, `transmission` (Ultra, boot-only) makes the glass refractive, and
  * `planarFloor` (Ultra, live) adds the mirrored half-res floor reflection (see FloorReflector).
- * Low/Medium use SMAA instead of MSAA.
+ * Every tier ends the chain with SMAA after tone mapping (`smaaPreset` picks its quality): MSAA resolves the HDR
+ * buffer before tone mapping, so bright neon edges (>1) clip back to hard stairs and only a post-tonemap pass
+ * smooths them. High/Ultra add MSAA on top for geometry edges.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
 export const TIERS = Object.freeze({
@@ -22,6 +24,7 @@ export const TIERS = Object.freeze({
     touchPixelRatioCap: 1.75,
     msaaSamples: 0,
     smaa: true,
+    smaaPreset: 'medium',
     bloom: Object.freeze({ resolutionScale: 0.5, levels: 4 }),
     ao: 'off',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),
@@ -42,6 +45,7 @@ export const TIERS = Object.freeze({
     touchPixelRatioCap: 1.75,
     msaaSamples: 0,
     smaa: true,
+    smaaPreset: 'medium',
     bloom: Object.freeze({ resolutionScale: 0.75, levels: 5 }),
     ao: 'half',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),
@@ -61,7 +65,8 @@ export const TIERS = Object.freeze({
     pixelRatioCap: 1.5,
     touchPixelRatioCap: 1.75,
     msaaSamples: 4,
-    smaa: false,
+    smaa: true,
+    smaaPreset: 'high',
     bloom: Object.freeze({ resolutionScale: 1, levels: 5 }),
     ao: 'full',
     shadows: Object.freeze({ count: 1, mapSize: 1024 }),
@@ -81,7 +86,8 @@ export const TIERS = Object.freeze({
     pixelRatioCap: 2,
     touchPixelRatioCap: 1.75,
     msaaSamples: 4,
-    smaa: false,
+    smaa: true,
+    smaaPreset: 'ultra',
     bloom: Object.freeze({ resolutionScale: 1, levels: 6 }),
     ao: 'full',
     shadows: Object.freeze({ count: 2, mapSize: 2048 }),

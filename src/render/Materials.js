@@ -46,7 +46,15 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6) {
         vec2 cell = floor(puv / uPanel);
         vec2 local = abs(fract(puv / uPanel) - 0.5) * uPanel;
         vec2 edge = 0.5 * uPanel - local;
-        float seam = 1.0 - smoothstep(0.0, 0.035, min(edge.x, edge.y));
+        // Derivative-aware seam: widen the falloff by the pixel footprint (fw, from the continuous panel
+        // coordinate, not the fract'd one) so it stays anti-aliased, and as the footprint outgrows the seam
+        // fade its contrast to the average seam coverage so distant seams do not flicker or crawl.
+        vec2 pw = fwidth(puv);
+        float fw = max(pw.x, pw.y);
+        float seamW = 0.035;
+        float seamLine = 1.0 - smoothstep(0.0, seamW + fw, min(edge.x, edge.y));
+        float seamAvg = min(1.0, 0.5 * seamW * (1.0 / uPanel.x + 1.0 / uPanel.y));
+        float seam = mix(seamAvg, seamLine, 1.0 - smoothstep(seamW, 4.0 * seamW, fw));
         float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
         diffuseColor.rgb *= (0.78 + 0.4 * hsh) * (1.0 - seam * ${seam});`,
         )
@@ -90,7 +98,9 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6) {
           float h2N = fract(hshN * 13.37);
           vec2 flip = vec2(hshN > 0.5 ? -1.0 : 1.0, h2N > 0.5 ? -1.0 : 1.0);
           tuvN = mix(tuvN, 1.0 - tuvN, vec2(step(0.5, hshN), step(0.5, h2N)));
-          vec3 tN = texture2D(uSurfNormal, tuvN).xyz * 2.0 - 1.0;
+          vec2 nGx = dFdx(puvN / uPanel) * flip;
+          vec2 nGy = dFdy(puvN / uPanel) * flip;
+          vec3 tN = textureGrad(uSurfNormal, tuvN, nGx, nGy).xyz * 2.0 - 1.0;
           tN.xy *= flip;
           normal = normalize(mat3(viewMatrix) * normalize(T * tN.x + B * tN.y + N * tN.z));
         }`,
@@ -103,26 +113,31 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6) {
         vec2 tuv = fract(puv / uPanel);
         float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
         float h2 = fract(hsh * 13.37);
+        vec2 tFlip = mix(vec2(1.0), vec2(-1.0), vec2(step(0.5, hsh), step(0.5, h2)));
         tuv = mix(tuv, 1.0 - tuv, vec2(step(0.5, hsh), step(0.5, h2)));
-        diffuseColor.rgb *= texture2D(uAlbedo, tuv).rgb * 2.0 * (0.9 + 0.2 * hsh);`,
+        // Mip selection uses gradients of the continuous panel coordinate: the fract/flip jump at each cell
+        // border would otherwise give huge derivatives and a 1px line of the coarsest mip along every seam.
+        vec2 tGx = dFdx(puv / uPanel) * tFlip;
+        vec2 tGy = dFdy(puv / uPanel) * tFlip;
+        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * 2.0 * (0.9 + 0.2 * hsh);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * texture2D(uOrm, tuv).g, 0.04, 1.0);`,
+        roughnessFactor = clamp(roughnessFactor * textureGrad(uOrm, tuv, tGx, tGy).g, 0.04, 1.0);`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-        metalnessFactor = clamp(metalnessFactor * texture2D(uOrm, tuv).b, 0.0, 1.0);`,
+        metalnessFactor = clamp(metalnessFactor * textureGrad(uOrm, tuv, tGx, tGy).b, 0.0, 1.0);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += texture2D(uEmissive, tuv).rgb * step(0.82, hsh) * 1.2;`,
+        totalEmissiveRadiance += textureGrad(uEmissive, tuv, tGx, tGy).rgb * step(0.82, hsh) * 1.2;`,
       );
   };
-  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex2' : 'flat'}`;
+  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex3' : 'flat2'}`;
   return mat;
 }
 

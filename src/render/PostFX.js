@@ -101,11 +101,18 @@ class SceneNormalPass extends NormalPass {
   }
 }
 
+/** Tier `smaaPreset` name -> SMAA quality preset. */
+const SMAA_PRESETS = {
+  medium: SMAAPreset.MEDIUM,
+  high: SMAAPreset.HIGH,
+  ultra: SMAAPreset.ULTRA,
+};
+
 /**
  * Cinematic post-processing chain built on pmndrs `postprocessing`. Owned by Renderer.
  *
  *   [NormalPass] -> RenderPass -> EffectPass(lens/corruption, SSAO, bloom, god rays, lens dirt,
- *   tone map, LUT grade, accent tint, vignette, film grain) -> [SMAA]
+ *   tone map, LUT grade, accent tint, vignette, film grain) -> SMAA (last, after tone mapping)
  *
  * Which effects exist depends on the quality tier; `applyTier` rebuilds the passes live.
  * Emissives are unlit HDR colours (>1) so they clear the bloom luminance threshold.
@@ -252,7 +259,8 @@ export class PostFX {
     composer.addPass(main);
 
     if (tier.smaa) {
-      const smaa = new EffectPass(camera, new SMAAEffect({ preset: SMAAPreset.MEDIUM }));
+      const preset = SMAA_PRESETS[tier.smaaPreset] ?? SMAAPreset.MEDIUM;
+      const smaa = new EffectPass(camera, new SMAAEffect({ preset }));
       smaa.dithering = true;
       composer.addPass(smaa);
     }

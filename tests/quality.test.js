@@ -76,14 +76,21 @@ describe('tier presets', () => {
     expect(TIERS.ultra.transmission).toBe(true);
   });
 
-  it('uses SMAA instead of MSAA on Low/Medium and MSAA on High+', () => {
-    for (const name of ['low', 'medium']) {
-      expect(TIERS[name].smaa).toBe(true);
-      expect(TIERS[name].msaaSamples).toBe(0);
-    }
-    for (const name of ['high', 'ultra']) {
-      expect(TIERS[name].smaa).toBe(false);
-      expect(TIERS[name].msaaSamples).toBeGreaterThan(0);
+  it('uses SMAA on every tier (post-tone-map AA) and adds MSAA on High+', () => {
+    for (const name of TIER_ORDER) expect(TIERS[name].smaa).toBe(true);
+    for (const name of ['low', 'medium']) expect(TIERS[name].msaaSamples).toBe(0);
+    for (const name of ['high', 'ultra']) expect(TIERS[name].msaaSamples).toBe(4);
+  });
+
+  it('scales the SMAA preset with the tier', () => {
+    const rank = { medium: 0, high: 1, ultra: 2 };
+    for (const name of TIER_ORDER) expect(Object.keys(rank)).toContain(TIERS[name].smaaPreset);
+    expect(TIERS.low.smaaPreset).toBe('medium');
+    expect(TIERS.medium.smaaPreset).toBe('medium');
+    expect(TIERS.high.smaaPreset).toBe('high');
+    expect(TIERS.ultra.smaaPreset).toBe('ultra');
+    for (let i = 1; i < TIER_ORDER.length; i++) {
+      expect(rank[TIERS[TIER_ORDER[i]].smaaPreset]).toBeGreaterThanOrEqual(rank[TIERS[TIER_ORDER[i - 1]].smaaPreset]);
     }
   });
 

@@ -6,8 +6,8 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
 
 /**
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
- * build, so Phase 1 changes nothing visually. Fields for later phases (ao, shadows, godRays,
- * filmFx, planarFloor, bloom.levels, smaa) are declared here but not consumed yet.
+ * build. Post-processing (PostFX) consumes msaaSamples, smaa, ao, filmFx and bloom; shadows,
+ * godRays and planarFloor are declared for later phases. Low/Medium use SMAA instead of MSAA.
  * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
  */
 export const TIERS = Object.freeze({
@@ -16,8 +16,8 @@ export const TIERS = Object.freeze({
     legacy: 'low',
     pixelRatioCap: 1,
     touchPixelRatioCap: 1.75,
-    msaaSamples: 4,
-    smaa: false,
+    msaaSamples: 0,
+    smaa: true,
     bloom: Object.freeze({ resolutionScale: 0.5, levels: 4 }),
     ao: 'off',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),
@@ -33,8 +33,8 @@ export const TIERS = Object.freeze({
     legacy: 'high',
     pixelRatioCap: 1.25,
     touchPixelRatioCap: 1.75,
-    msaaSamples: 4,
-    smaa: false,
+    msaaSamples: 0,
+    smaa: true,
     bloom: Object.freeze({ resolutionScale: 0.75, levels: 5 }),
     ao: 'half',
     shadows: Object.freeze({ count: 0, mapSize: 0 }),

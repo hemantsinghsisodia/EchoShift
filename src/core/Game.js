@@ -297,7 +297,7 @@ export class Game {
     this.applyTier(resolveTier(setting, { touch: isTouchDevice() }).name);
   }
 
-  /** Live-apply a tier by name (pixel ratio, bloom). Textures, decor and MSAA wait for a reload. */
+  /** Live-apply a tier by name (pixel ratio, post-processing chain). Textures and decor wait for a reload. */
   applyTier(name) {
     this.tier = resolveTier(name);
     this.adaptive.setTier(this.tier.name);
@@ -433,9 +433,13 @@ export class Game {
     bus.on('timeline:edit', () => a.play('edit'));
     bus.on('echo:corrupt', () => {
       a.play('crackle');
-      document.body.classList.add('corrupt');
+      // Medium+ draws the glitch in the post-processing chain; Low keeps the CSS filter.
+      if (!this.renderer.setCorrupt(true)) document.body.classList.add('corrupt');
       this.view.lightRig.flicker(0.3);
-      setTimeout(() => document.body.classList.remove('corrupt'), 300);
+      setTimeout(() => {
+        this.renderer.setCorrupt(false);
+        document.body.classList.remove('corrupt');
+      }, 300);
     });
   }
 }

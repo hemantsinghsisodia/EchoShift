@@ -25,7 +25,8 @@ describe('tier presets', () => {
     const low = TIERS.low;
     expect(low.legacy).toBe('low');
     expect(low.touchPixelRatioCap).toBe(1.75);
-    expect(low.msaaSamples).toBe(4);
+    expect(low.msaaSamples).toBe(0);
+    expect(low.smaa).toBe(true);
     expect(low.bloom.resolutionScale).toBe(0.5);
     expect(low.textureSize).toBe('512');
     expect(low.decorDensity).toBe(0.6);
@@ -64,6 +65,17 @@ describe('tier presets', () => {
     }
     expect(TIERS.ultra.planarFloor).toBe(true);
     expect(TIERS.high.planarFloor).toBe(false);
+  });
+
+  it('uses SMAA instead of MSAA on Low/Medium and MSAA on High+', () => {
+    for (const name of ['low', 'medium']) {
+      expect(TIERS[name].smaa).toBe(true);
+      expect(TIERS[name].msaaSamples).toBe(0);
+    }
+    for (const name of ['high', 'ultra']) {
+      expect(TIERS[name].smaa).toBe(false);
+      expect(TIERS[name].msaaSamples).toBeGreaterThan(0);
+    }
   });
 
   it('is immutable', () => {

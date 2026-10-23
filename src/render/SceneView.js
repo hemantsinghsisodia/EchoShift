@@ -161,6 +161,7 @@ export class SceneView {
     const info = this.lab.roomInfo;
     this.lightRig.assign(info[index], info[index + 1]);
     this.particles.setRoom(this.sim.rooms[index]);
+    this.renderer.setRoomAccent(COLORS[this.sim.rooms[index].cfg.accent] ?? COLORS.blue);
     this.visibleRoom = index;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
     info.forEach((ri, i) => {
@@ -237,7 +238,7 @@ export class SceneView {
     this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null);
     this.lab.pitMat.uniforms.uTime.value = time;
     this.decor?.update(time);
-    this.renderer.render();
+    this.renderer.render(dt);
   }
 
   applySurfaces(pack) {

@@ -1,15 +1,12 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { isTouchDevice } from '../core/device.js';
 import { pixelRatioFor, resolveTier } from './Quality.js';
+import { PostFX, TONE_EXPOSURE } from './PostFX.js';
 
 export const FOG_COLOR = 0x05060d;
 
-/** WebGL renderer, scene, first-person camera and the HDR bloom post-processing chain. */
+/** WebGL renderer, scene, first-person camera and the cinematic post-processing chain (PostFX). */
 export class Renderer {
   constructor(container, tier = resolveTier('auto', { touch: isTouchDevice() })) {
     this.touch = isTouchDevice();
@@ -18,8 +15,9 @@ export class Renderer {
     this.pixelRatio = pixelRatioFor(tier, window.devicePixelRatio, this.touch);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    // Tone mapping runs inside PostFX (the renderer only supplies the exposure uniform).
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = TONE_EXPOSURE;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
@@ -37,15 +35,7 @@ export class Renderer {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    const target = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: tier.msaaSamples });
-    this.composer = new EffectComposer(this.renderer, target);
-    this.composer.setPixelRatio(this.pixelRatio);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.35, 0.9);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.sizeBloom();
+    this.post = new PostFX(this.renderer, this.scene, this.camera, tier);
 
     window.addEventListener('resize', () => this.resize());
   }
@@ -56,30 +46,33 @@ export class Renderer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
-    this.sizeBloom();
+    this.post.setSize(w, h);
   }
 
-  /** Bloom runs at a fraction of the drawing buffer (the composer sizes every pass at full res). */
-  sizeBloom() {
-    const scale = this.tier.bloom.resolutionScale * this.pixelRatio;
-    this.bloom.setSize(Math.max(1, window.innerWidth * scale), Math.max(1, window.innerHeight * scale));
-  }
-
-  /** Live-apply a tier: pixel ratio and bloom resolution. MSAA, textures and decor are boot-only. */
+  /** Live-apply a tier: pixel ratio and the post-processing chain (MSAA, SMAA, SSAO, bloom). Textures and decor are boot-only. */
   applyTier(tier) {
     this.tier = tier;
     const ratio = pixelRatioFor(tier, window.devicePixelRatio, this.touch);
     if (ratio !== this.pixelRatio) {
       this.pixelRatio = ratio;
       this.renderer.setPixelRatio(ratio);
-      this.composer.setPixelRatio(ratio);
     }
-    this.sizeBloom();
+    this.post.applyTier(tier);
+    this.post.setSize(window.innerWidth, window.innerHeight);
   }
 
-  render() {
-    this.composer.render();
+  /** Ease the colour grade toward a room's accent colour. */
+  setRoomAccent(color) {
+    this.post.setRoomAccent(color);
+  }
+
+  /** Start/stop the GPU corruption glitch. Returns false on Low, where the CSS filter is used instead. */
+  setCorrupt(on) {
+    return this.post.setCorrupt(on);
+  }
+
+  render(dt = 1 / 60) {
+    this.post.render(dt);
   }
 
   get info() {

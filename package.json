@@ -12,6 +12,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "postprocessing": "6.39.5",
     "three": "^0.186.0"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { isTouchDevice } from '../core/device.js';
-import { pixelRatioFor, resolveTier } from './Quality.js';
+import { pixelRatioFor, pixelRatioChange, resolveTier } from './Quality.js';
 import { PostFX, TONE_EXPOSURE } from './PostFX.js';
 import { LabEnvironment } from './LabEnvironment.js';
 import { HeightFog } from './HeightFog.js';
@@ -52,10 +52,55 @@ export class Renderer {
     this.floorReflector.setEnabled(tier.planarFloor);
     this.syncReflectionSize();
 
+    this.pixelRatioListeners = [];
     window.addEventListener('resize', () => this.resize());
+    this.watchDevicePixelRatio();
+  }
+
+  /** Subscribe to pixel-ratio changes (anything sized in device pixels, e.g. point sprites, must follow). */
+  onPixelRatioChange(fn) {
+    this.pixelRatioListeners.push(fn);
+  }
+
+  /**
+   * devicePixelRatio can change without a resize event (dragging the window to a monitor with a
+   * different scale keeps the CSS size). A `resolution` media query only matches one value, so it
+   * re-arms itself for the new ratio each time it fires. No-op where matchMedia is missing.
+   */
+  watchDevicePixelRatio() {
+    if (typeof window.matchMedia !== 'function') return;
+    const arm = () => {
+      const mql = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      if (!mql || typeof mql.addEventListener !== 'function') return;
+      mql.addEventListener('change', () => {
+        arm();
+        this.resize();
+      }, { once: true });
+    };
+    arm();
+  }
+
+  /**
+   * Re-derive the canvas pixel ratio from the current devicePixelRatio and tier cap. When it moved,
+   * resizes the renderer, the post chain and the reflection (the drawing buffer follows the ratio).
+   * Returns whether it changed.
+   */
+  syncPixelRatio() {
+    const { ratio, changed } = pixelRatioChange(this.pixelRatio, this.tier, window.devicePixelRatio, this.touch);
+    if (!changed) return false;
+    this.pixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    for (const fn of this.pixelRatioListeners) fn(ratio);
+    this.applySize();
+    return true;
   }
 
   resize() {
+    if (!this.syncPixelRatio()) this.applySize();
+  }
+
+  /** Push the window size to the camera, renderer, post chain and floor reflection (all in CSS px). */
+  applySize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.camera.aspect = w / h;
@@ -73,11 +118,7 @@ export class Renderer {
   /** Live-apply a tier: pixel ratio and the post-processing chain (MSAA, SMAA, SSAO, bloom). Textures and decor are boot-only. */
   applyTier(tier) {
     this.tier = tier;
-    const ratio = pixelRatioFor(tier, window.devicePixelRatio, this.touch);
-    if (ratio !== this.pixelRatio) {
-      this.pixelRatio = ratio;
-      this.renderer.setPixelRatio(ratio);
-    }
+    this.syncPixelRatio();
     this.post.applyTier(tier);
     this.post.setSize(window.innerWidth, window.innerHeight);
     this.floorReflector.setEnabled(tier.planarFloor);

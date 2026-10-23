@@ -161,6 +161,12 @@ export class Particles {
   }
 
   /** Atmosphere tiers (Medium+) light the dust inside light cones; Low keeps the plain dust. */
+  /** Point sizes are in device pixels, so they follow the renderer's pixel ratio. */
+  setPixelRatio(pixelRatio) {
+    this.dustMat.uniforms.uScale.value = 14 * pixelRatio;
+    this.burstMat.uniforms.uScale.value = 40 * pixelRatio;
+  }
+
   setLit(on) {
     this.dustMat.uniforms.uLit.value = on ? 1 : 0;
     if (!on) this.dustMat.uniforms.uConeCount.value = 0;

@@ -41,6 +41,7 @@ export class SceneView {
     this.lightRig = new LightRig(this.scene, renderer.tier);
     const nodeCones = createNodeConeMaterials();
     this.particles = new Particles(this.scene, renderer.pixelRatio);
+    renderer.onPixelRatioChange((ratio) => this.particles.setPixelRatio(ratio));
     const ctx = { mats: this.mats, geos: this.geos, particles: this.particles, energy: createEnergyMaterials(COLORS), ...nodeCones };
 
     this.roomGroups = [];

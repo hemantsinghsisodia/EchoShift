@@ -115,6 +115,12 @@ export function pixelRatioFor(tier, devicePixelRatio, touch) {
   return Math.min(devicePixelRatio || 1, cap);
 }
 
+/** The pixel ratio to use now and whether it differs from `prev` (devicePixelRatio or the tier cap moved). */
+export function pixelRatioChange(prev, tier, devicePixelRatio, touch) {
+  const ratio = pixelRatioFor(tier, devicePixelRatio, touch);
+  return { ratio, changed: ratio !== prev };
+}
+
 /**
  * Watches frame times and suggests a lower tier after sustained low FPS. It only ever steps
  * down, one tier at a time, never below 'low', and waits out a cooldown after any change.

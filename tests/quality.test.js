@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { TIERS, TIER_ORDER, GRAPHICS_OPTIONS, resolveTier, pixelRatioFor, AdaptiveQuality } from '../src/render/Quality.js';
+import { TIERS, TIER_ORDER, GRAPHICS_OPTIONS, resolveTier, pixelRatioFor, pixelRatioChange, AdaptiveQuality } from '../src/render/Quality.js';
 import { fxBudget } from '../src/echo/EchoFx.js';
 
 /** Feeds `seconds` of frames at `fps`, returning the first tier suggestion (and when). */
@@ -134,6 +134,33 @@ describe('pixelRatioFor', () => {
       const higher = pixelRatioFor(TIERS[TIER_ORDER[i]], 2, false);
       expect(lower).toBeLessThanOrEqual(higher);
     }
+  });
+});
+
+describe('pixelRatioChange', () => {
+  it('picks up a devicePixelRatio change after load (zoom / monitor move)', () => {
+    expect(pixelRatioChange(1, TIERS.ultra, 1.25, false)).toEqual({ ratio: 1.25, changed: true });
+  });
+
+  it('still caps at the tier cap', () => {
+    expect(pixelRatioChange(1, TIERS.ultra, 2.5, false)).toEqual({ ratio: 2, changed: true });
+    expect(pixelRatioChange(2, TIERS.ultra, 3, false)).toEqual({ ratio: 2, changed: false });
+  });
+
+  it('uses the touch cap on touch devices', () => {
+    expect(pixelRatioChange(1, TIERS.low, 3, true)).toEqual({ ratio: TIERS.low.touchPixelRatioCap, changed: true });
+  });
+
+  it('reports no change when the ratio is unchanged', () => {
+    expect(pixelRatioChange(1.25, TIERS.ultra, 1.25, false)).toEqual({ ratio: 1.25, changed: false });
+  });
+
+  it('notices a tier cap change at the same devicePixelRatio', () => {
+    expect(pixelRatioChange(1.5, TIERS.ultra, 2, false)).toEqual({ ratio: 2, changed: true });
+  });
+
+  it('falls back to 1 for a missing devicePixelRatio', () => {
+    expect(pixelRatioChange(1, TIERS.ultra, 0, false)).toEqual({ ratio: 1, changed: false });
   });
 });
 

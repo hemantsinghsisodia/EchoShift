@@ -35,12 +35,12 @@ function loadTexture(url, srgb, anisotropy) {
 }
 
 /**
- * Loads the baked floor, wall and ceiling sets. `quality` 'low' uses the 512 maps.
+ * Loads the baked floor, wall and ceiling sets. `quality` 'low' uses the 512 maps; `anisotropy` is the tier's filtering level
+ * (8x on every surface map is a visible share of the frame on an integrated GPU, the grazing floor angles cost most).
  * Resolves to null if any file fails, so the flat panel materials stay in place.
  */
-export function loadLabSurfaces(quality = 'high') {
+export function loadLabSurfaces(quality = 'high', anisotropy = quality === 'low' ? 2 : 8) {
   const size = quality === 'low' ? '512' : '1k';
-  const anisotropy = quality === 'low' ? 2 : 8;
   const base = import.meta.env.BASE_URL;
   const jobs = [];
   for (const [kind, maps] of Object.entries(KINDS)) {

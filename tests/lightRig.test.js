@@ -44,7 +44,7 @@ describe('LightRig shadow pool', () => {
     expect(rig.applyTier(TIERS.low)).toBe(0);
     expect(rig.spots.some((s) => s.light.castShadow)).toBe(false);
     expect(rig.applyTier(TIERS.ultra)).toBe(2);
-    expect(rig.spots[0].light.shadow.mapSize.x).toBe(2048);
+    expect(rig.spots[0].light.shadow.mapSize.x).toBe(TIERS.ultra.shadows.mapSize);
     expect(lights()).toBe(before);
   });
 

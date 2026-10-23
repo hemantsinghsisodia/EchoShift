@@ -122,7 +122,10 @@ export async function runBench(hooks, opts = {}) {
 
   /** Measure the currently applied configuration. */
   const measure = async (label, extra = {}, frames = o.frames) => {
-    for (let i = 0; i < o.warmup; i++) {
+    // Warm up for at least o.warmup frames AND ~0.7 s: the first frames compile shaders and an integrated GPU needs
+    // that long under load to reach its steady clock speed, which would otherwise make early rows look slower.
+    const warmStart = performance.now();
+    for (let i = 0; i < o.warmup || performance.now() - warmStart < 700; i++) {
       game.render(1, 1 / 60);
       await yieldTask();
     }
@@ -177,6 +180,8 @@ export async function runBench(hooks, opts = {}) {
     for (const roomNo of rooms) {
       if (opts.rooms) hooks.gotoRoom(roomNo);
       else hooks.ensurePlaying();
+      // Let eased state (god-ray fade, accent colour, exposure) finish before timing: a few long frames.
+      for (let i = 0; i < 16; i++) game.render(1, 0.25);
       const key = `room${roomNo}`;
       say(`\n--- room ${roomNo} ---`);
       const entry = { tiers: {}, base: null, ablations: [] };

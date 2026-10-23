@@ -47,7 +47,7 @@ describe('bench ablations', () => {
     expect(t.ao).toBe('off');
     expect(t.name).toBe('ultra');
     expect(t.msaaSamples).toBe(TIERS.ultra.msaaSamples);
-    expect(TIERS.ultra.ao).toBe('full');
+    expect(TIERS.ultra.ao).toBe('half');
   });
 
   it('only offers features the tier actually has', () => {
@@ -61,7 +61,7 @@ describe('bench ablations', () => {
   });
 
   it('every patch produces a different tier', () => {
-    for (const a of ABLATIONS.filter((x) => x.patch)) {
+    for (const a of applicableAblations(TIERS.ultra, { dpr: 2 }).filter((x) => x.patch)) {
       const patched = patchTier(TIERS.ultra, a.patch(TIERS.ultra));
       expect(JSON.stringify(patched)).not.toBe(JSON.stringify(TIERS.ultra));
     }
@@ -72,5 +72,16 @@ describe('bench ablations', () => {
     expect(d.savedMs).toBe(10);
     expect(d.savedPct).toBe(25);
     expect(d.fpsGain).toBe(8);
+  });
+});
+
+describe('summarizeFrames trim', () => {
+  it('drops the slowest frames so a stall does not skew the mean', () => {
+    const frames = [];
+    for (let i = 0; i < 20; i++) frames.push({ cpuMs: 5, segments: [seg('a', i === 19 ? 100 : 10)] });
+    expect(summarizeFrames(frames).gpuMs).toBeCloseTo(14.5);
+    const trimmed = summarizeFrames(frames, { trim: 0.1 });
+    expect(trimmed.frames).toBe(18);
+    expect(trimmed.gpuMs).toBeCloseTo(10);
   });
 });

@@ -187,7 +187,7 @@ export class PostFX {
       effects.push(
         new SSAOEffect(camera, normalPass.texture, {
           blendFunction: BlendFunction.MULTIPLY,
-          samples: half ? 9 : 13,
+          samples: tier.aoSamples ?? (half ? 9 : 13),
           rings: 7,
           radius: 0.07,
           intensity: 3,
@@ -200,6 +200,8 @@ export class PostFX {
           worldProximityThreshold: 0.35,
           worldProximityFalloff: 1.1,
           resolutionScale: half ? 0.5 : 1,
+          // At full resolution the AO buffer matches the depth buffer, so the depth-aware upsample is pure overhead.
+          depthAwareUpsampling: half,
         }),
       );
     }
@@ -225,13 +227,13 @@ export class PostFX {
     if (tier.godRays) {
       this.godRays = new SwitchableGodRays(camera, this.godRayMesh ?? this.godRayPlaceholder, {
         blendFunction: BlendFunction.SCREEN,
-        samples: 48,
+        samples: tier.godRaySamples ?? 48,
         density: 0.95,
         decay: 0.94,
         weight: 0.22,
         exposure: 0.3,
         clampMax: 0.5,
-        resolutionScale: 0.5,
+        resolutionScale: tier.godRayScale ?? 0.5,
         kernelSize: KernelSize.SMALL,
       });
       this.godRays.active = false;

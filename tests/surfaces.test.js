@@ -32,10 +32,13 @@ describe('physical materials by tier', () => {
     }
     for (const tier of [TIERS.high, TIERS.ultra]) {
       const mats = createMaterials(tier);
-      for (const key of ['floor', 'wall', 'block', 'door', 'metal', 'metalDark']) {
+      // High's walls drop the (barely visible) coat: plain standard material is a good chunk cheaper per pixel.
+      const coated = tier.wallClearcoat > 0 ? ['floor', 'wall', 'block', 'door', 'metal', 'metalDark'] : ['floor', 'block', 'door', 'metal', 'metalDark'];
+      for (const key of coated) {
         expect(mats[key].isMeshPhysicalMaterial, `${tier.name} ${key}`).toBe(true);
         expect(mats[key].clearcoat).toBeGreaterThan(0);
       }
+      if (!tier.wallClearcoat) expect(mats.wall.isMeshPhysicalMaterial).toBeUndefined();
     }
   });
 

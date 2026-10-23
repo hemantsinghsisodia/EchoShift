@@ -192,16 +192,23 @@ export class GpuProfiler {
 
   /** Mean per-frame numbers over the recorded frames (see summarizeFrames). */
   summary() {
-    return summarizeFrames(this.frames);
+    return summarizeFrames(this.frames, { trim: 0.1 });
   }
 }
 
 /**
  * Average a list of recorded frames: per section (segments of the same label are summed within a
  * frame, then averaged across frames) plus the frame totals. Segments whose query never resolved
- * count as 0 and are reported in `unresolved`. Pure, so it is unit-tested.
+ * count as 0 and are reported in `unresolved`. `trim` drops that share of the slowest frames first. Pure, so it is unit-tested.
  */
-export function summarizeFrames(frames) {
+export function summarizeFrames(allFrames, { trim = 0 } = {}) {
+  let frames = allFrames;
+  if (trim > 0 && allFrames.length >= 10) {
+    // Drop the slowest `trim` share of frames (driver stalls, GPU clock ramps) so one hiccup cannot skew a row.
+    const total = (f) => f.segments.reduce((t, s) => t + (s.gpuMs ?? 0), 0);
+    const keep = allFrames.length - Math.floor(allFrames.length * trim);
+    frames = allFrames.map((f) => [total(f), f]).sort((a, b) => a[0] - b[0]).slice(0, keep).map((x) => x[1]);
+  }
   const n = frames.length;
   const sections = {};
   let gpu = 0;

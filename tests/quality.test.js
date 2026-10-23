@@ -69,6 +69,35 @@ describe('tier presets', () => {
     expect(TIERS.high.planarFloor).toBe(false);
   });
 
+  it('runs SSAO at half resolution on every AO tier, with more taps on the higher tiers', () => {
+    for (const name of ['medium', 'high', 'ultra']) expect(TIERS[name].ao).toBe('half');
+    const taps = (t) => t.aoSamples ?? 9;
+    expect(taps(TIERS.high)).toBeGreaterThanOrEqual(taps(TIERS.medium));
+    expect(taps(TIERS.ultra)).toBeGreaterThanOrEqual(taps(TIERS.high));
+  });
+
+  it('keeps the god-ray march cheap and growing with the tier', () => {
+    expect(TIERS.high.godRayScale).toBeLessThanOrEqual(0.5);
+    expect(TIERS.high.godRaySamples).toBeLessThanOrEqual(48);
+    expect(TIERS.low.godRays).toBe(false);
+  });
+
+  it('only gives the walls a clear coat on Ultra, and filters surface textures harder on higher tiers', () => {
+    expect(TIERS.high.wallClearcoat).toBe(0);
+    expect(TIERS.ultra.wallClearcoat).toBeGreaterThan(0);
+    for (let i = 1; i < TIER_ORDER.length; i++) {
+      const a = TIERS[TIER_ORDER[i - 1]];
+      const b = TIERS[TIER_ORDER[i]];
+      expect(b.anisotropy).toBeGreaterThanOrEqual(a.anisotropy);
+      expect(b.wallClearcoat).toBeGreaterThanOrEqual(a.wallClearcoat);
+    }
+  });
+
+  it('keeps Ultra shadows two lights at a map size that costs ~1 ms (not 2048)', () => {
+    expect(TIERS.ultra.shadows.count).toBe(2);
+    expect(TIERS.ultra.shadows.mapSize).toBeLessThanOrEqual(1024);
+  });
+
   it('uses physical materials from High and refractive glass only on Ultra', () => {
     expect(TIERS.medium.physicalMaterials).toBe(false);
     expect(TIERS.high.physicalMaterials).toBe(true);

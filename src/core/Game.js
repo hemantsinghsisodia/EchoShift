@@ -46,7 +46,7 @@ export class Game {
     this.renderer = new Renderer(container, this.tier);
     const quality = this.tier.legacy;
     this.view = new SceneView(this.sim, this.renderer, quality);
-    loadLabSurfaces(quality).then((pack) => {
+    loadLabSurfaces(quality, this.tier.anisotropy).then((pack) => {
       if (pack) this.view.applySurfaces(pack);
     });
     loadLabKit().then((gltf) => {

@@ -206,7 +206,7 @@ export function createMaterials(tier = null) {
       lit({ color: 0x121724, metalness: 0.3, roughness: 0.22, envMapIntensity: 0.5 }, { clearcoat: 0.6, clearcoatRoughness: 0.05 }),
       2, 2, 0.8,
     ),
-    wall: applyPanels(lit({ color: 0x1b2131, metalness: 0.62, roughness: 0.42, envMapIntensity: 0.55 }, { clearcoat: 0.25, clearcoatRoughness: 0.25 }), 1.6, 1.2, 0.6),
+    wall: applyPanels(lit({ color: 0x1b2131, metalness: 0.62, roughness: 0.42, envMapIntensity: 0.55 }, { clearcoat: tier?.wallClearcoat ?? 0.25, clearcoatRoughness: 0.25 }), 1.6, 1.2, 0.6),
     ceiling: applyPanels(new THREE.MeshStandardMaterial({ color: 0x0a0c13, metalness: 0.6, roughness: 0.6, envMapIntensity: 0.3 }), 2, 2, 0.5),
     block: applyPanels(lit({ color: 0x222839, metalness: 0.65, roughness: 0.34, envMapIntensity: 0.7 }, { clearcoat: 0.45, clearcoatRoughness: 0.1 }), 1, 0.9, 0.65),
     door: applyPanels(lit({ color: 0x38425a, metalness: 0.75, roughness: 0.3, envMapIntensity: 0.9 }, { clearcoat: 0.4, clearcoatRoughness: 0.12 }), 0.6, 0.8, 0.5),

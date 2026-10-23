@@ -87,7 +87,8 @@ export class Input {
 
   onKeyDown(e) {
     if (e.repeat) {
-      if (this.enabled && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      // F3 is the FPS overlay toggle everywhere; swallow its repeats so the browser's find bar never opens.
+      if (e.code === 'F3' || (this.enabled && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code))) e.preventDefault();
       return;
     }
     if (this.handlers.keyDown?.(e.code)) {

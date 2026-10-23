@@ -224,6 +224,7 @@ input[type='range']::-moz-range-thumb { width: 12px; height: 12px; background: #
 
 .choice { padding: 10px 0; font-size: 13px; letter-spacing: 0.2em; }
 .choice-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
+.choice-row.two { grid-template-columns: repeat(2, 1fr); }
 .choice-btn {
   font-family: var(--font);
   font-size: 12px;
@@ -503,6 +504,26 @@ body.touch .choice-btn { min-height: 48px; }
 }
 
 #debug-overlay { position: absolute; left: 22px; bottom: 44px; font-family: var(--mono); font-size: 11px; color: #9fd; white-space: pre; }
+
+/* Player-facing FPS / resolution readout (Settings > Show FPS, F3). Top centre sits between the two corner panels. */
+#perf-overlay {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: max(220px, min(520px, calc(100vw - 700px)));
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  color: #9fd;
+  background: rgba(4, 8, 20, 0.62);
+  border: 1px solid rgba(90, 160, 255, 0.25);
+  pointer-events: none;
+}
+#perf-overlay.warn #perf-res { color: #ffb000; }
+body.touch #perf-overlay { top: 10px; max-width: 28vw; padding: 4px 6px; font-size: 9px; }
 
 #flash { position: fixed; inset: 0; pointer-events: none; z-index: 15; background: var(--red); opacity: 0; transition: opacity 0.5s; }
 #fade { position: fixed; inset: 0; pointer-events: none; z-index: 16; background: #fff; opacity: 0; transition: opacity 1.6s ease-in; }

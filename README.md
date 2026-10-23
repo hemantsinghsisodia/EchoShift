@@ -37,6 +37,7 @@ In Windows PowerShell 5.1, chain commands with `;` instead of `&&` (for example 
 | 1-4 / Enter | Select and apply a timeline edit |
 | R | Restart the current room |
 | Esc | Pause |
+| F3 | Toggle the FPS / render-resolution overlay (also in Settings > Show FPS) |
 
 ## Graphics settings
 

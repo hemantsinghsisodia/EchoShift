@@ -12,7 +12,7 @@ function memoryStorage(initial) {
 describe('settings', () => {
   it('defaults graphics to auto', () => {
     expect(DEFAULT_SETTINGS.graphics).toBe('auto');
-    expect(loadSettings(memoryStorage())).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'auto' });
+    expect(loadSettings(memoryStorage())).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'auto', showFps: false });
   });
 
   it('round-trips every graphics option', () => {
@@ -34,12 +34,36 @@ describe('settings', () => {
     const ok = loadSettings(memoryStorage(JSON.stringify({ master: 0.2, music: 0.1, sensitivity: 2.5 })));
     expect(ok).toMatchObject({ master: 0.2, music: 0.1, sensitivity: 2.5, graphics: 'auto' });
     const raw = '{"master":"loud","music":null,"sensitivity":1e999,"graphics":"high"}';
-    expect(loadSettings(memoryStorage(raw))).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'high' });
+    expect(loadSettings(memoryStorage(raw))).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'high', showFps: false });
   });
 
   it('loads settings saved before graphics existed', () => {
     const old = memoryStorage(JSON.stringify({ master: 0.5, music: 0.5, sensitivity: 1.5 }));
-    expect(loadSettings(old)).toEqual({ master: 0.5, music: 0.5, sensitivity: 1.5, graphics: 'auto' });
+    expect(loadSettings(old)).toEqual({ master: 0.5, music: 0.5, sensitivity: 1.5, graphics: 'auto', showFps: false });
+  });
+
+  it('defaults showFps to off', () => {
+    expect(DEFAULT_SETTINGS.showFps).toBe(false);
+  });
+
+  it('round-trips showFps', () => {
+    for (const showFps of [true, false]) {
+      const storage = memoryStorage();
+      saveSettings({ ...DEFAULT_SETTINGS, showFps }, storage);
+      expect(loadSettings(storage).showFps).toBe(showFps);
+    }
+  });
+
+  it('ignores non-boolean showFps values', () => {
+    for (const bad of ['true', 1, 0, null, {}, ['x']]) {
+      const storage = memoryStorage(JSON.stringify({ showFps: bad }));
+      expect(loadSettings(storage).showFps).toBe(false);
+    }
+  });
+
+  it('does not accept booleans for numeric or enum settings', () => {
+    const storage = memoryStorage(JSON.stringify({ master: true, graphics: true, showFps: true }));
+    expect(loadSettings(storage)).toEqual({ ...DEFAULT_SETTINGS, showFps: true });
   });
 
   it('falls back to defaults on corrupt storage', () => {

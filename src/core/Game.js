@@ -17,10 +17,13 @@ import { loadEchoModel } from '../render/EchoModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
 import { loadLabKit } from '../render/LabDecor.js';
 import { AdaptiveQuality, resolveTier } from '../render/Quality.js';
+import { FrameStats, formatPerf } from '../ui/PerfStats.js';
 
 const LOCK_FALLBACK_MS = 450;
 /** Seconds of load hitches (shader compiles, texture uploads) before adaptive quality starts measuring. */
 const ADAPTIVE_GRACE_S = 5;
+/** The FPS overlay text refreshes this often (seconds); frame times are still sampled every frame. */
+const PERF_REFRESH_S = 0.25;
 
 /**
  * Top-level game: owns the simulation, renderer, audio and UI, and runs the state machine
@@ -60,6 +63,7 @@ export class Game {
         saveSettings(s);
         this.audio.applyVolumes();
         this.syncGraphics();
+        this.syncPerf();
       },
     });
     this.tutorial = new Tutorial(this.ui, this.sim);
@@ -70,6 +74,8 @@ export class Game {
     this.firstRun = true;
     this.showDebug = new URLSearchParams(location.search).has('debug');
     this.fps = { frames: 0, acc: 0, value: 0 };
+    this.perf = { stats: new FrameStats(), acc: 0 };
+    this.syncPerf();
 
     this.input.handlers.restart = () => this.restartRoom();
     this.input.handlers.lockChange = (locked) => this.onLockChange(locked);
@@ -78,6 +84,10 @@ export class Game {
       onPreview: (echo, cursorTick) => this.view.setTimelinePreview(echo, cursorTick),
     });
     this.input.handlers.keyDown = (code) => {
+      if (code === 'F3') {
+        this.toggleFps();
+        return true;
+      }
       if (this.state === 'editing') {
         this.timelineEditor.handleKey(code);
         return true;
@@ -286,6 +296,7 @@ export class Game {
     this.touch?.setVisible(this.state === 'playing' && !isPortrait());
     if (this.touch && !menu) this.touch.sync(this.sim);
     if (this.showDebug) this.updateDebug(dt);
+    if (this.settings.showFps) this.updatePerf(dt);
   }
 
   /** React to a changed graphics setting: re-resolve the tier and toggle adaptive step-down. */
@@ -303,6 +314,42 @@ export class Game {
     this.adaptive.setTier(this.tier.name);
     this.renderer.applyTier(this.tier);
     this.view.applyTier(this.tier);
+  }
+
+  /** F3: flip the Show FPS setting, persist it and mirror it in the Settings toggle. */
+  toggleFps() {
+    this.settings.showFps = !this.settings.showFps;
+    saveSettings(this.settings);
+    this.ui.syncShowFps();
+    this.syncPerf();
+  }
+
+  /** Apply the Show FPS setting: show or hide the overlay and restart its measuring window. */
+  syncPerf() {
+    this.ui.perfVisible(this.settings.showFps);
+    this.perf.stats.reset();
+    this.perf.acc = PERF_REFRESH_S;
+  }
+
+  /** Sample the render dt every frame; rewrite the overlay text a few times a second. */
+  updatePerf(dt) {
+    const p = this.perf;
+    p.stats.push(dt);
+    p.acc += dt;
+    if (p.acc < PERF_REFRESH_S) return;
+    p.acc = 0;
+    const canvas = this.renderer.canvas;
+    const dpr = window.devicePixelRatio || 1;
+    this.ui.perf(formatPerf({
+      stats: p.stats,
+      tier: this.tier.name,
+      setting: this.graphicsSetting,
+      baseTier: resolveTier(this.graphicsSetting, { touch: isTouchDevice() }).name,
+      buffer: { w: canvas.width, h: canvas.height },
+      screen: { w: Math.round(window.innerWidth * dpr), h: Math.round(window.innerHeight * dpr) },
+      pixelRatio: this.renderer.pixelRatio,
+      dpr,
+    }));
   }
 
   updateDebug(dt) {

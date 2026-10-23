@@ -33,6 +33,7 @@ export class UI {
       flash: $('flash'),
       fade: $('fade'),
       debug: $('debug-overlay'),
+      perf: $('perf-overlay'),
       guide: $('guide'),
       guideHead: $('guide-head'),
       guideRule: $('guide-rule'),
@@ -67,6 +68,8 @@ export class UI {
     });
     this.bindSettings();
     this.bindGraphics();
+    this.bindShowFps();
+    this.perfText = ['perf-fps', 'perf-tier', 'perf-res'].map((id) => $(id).appendChild(document.createTextNode('')));
   }
 
   onAction(action) {
@@ -119,6 +122,29 @@ export class UI {
       b.addEventListener('mouseenter', () => this.handlers.hover?.());
     }
     sync();
+  }
+
+  /** Show FPS on/off pair, persisted via settingsChanged. `syncShowFps` re-reads the setting (F3 changes it too). */
+  bindShowFps() {
+    const buttons = [...$('set-showfps').querySelectorAll('[data-value]')];
+    this.syncShowFps = () => {
+      for (const b of buttons) {
+        const on = (b.dataset.value === 'on') === this.settings.showFps;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
+    };
+    for (const b of buttons) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.click?.();
+        this.settings.showFps = b.dataset.value === 'on';
+        this.syncShowFps();
+        this.handlers.settingsChanged?.(this.settings);
+      });
+      b.addEventListener('mouseenter', () => this.handlers.hover?.());
+    }
+    this.syncShowFps();
   }
 
   show(id) {
@@ -390,6 +416,19 @@ export class UI {
     $('stat-restarts').textContent = String(summary.restarts);
     this.showHUD(false);
     this.show('end');
+  }
+
+  /** Show or hide the FPS / resolution overlay (it only appears while the HUD does). */
+  perfVisible(on) {
+    this.el.perf.classList.toggle('hidden', !on);
+  }
+
+  /** Write the overlay's three lines into their reused text nodes; `warn` turns the resolution line amber. */
+  perf({ fps, tier, res, upscaled }) {
+    this.perfText[0].data = fps;
+    this.perfText[1].data = tier;
+    this.perfText[2].data = res;
+    this.el.perf.classList.toggle('warn', upscaled);
   }
 
   debug(text) {

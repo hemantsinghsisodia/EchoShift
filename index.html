@@ -61,6 +61,7 @@
       <div id="tutorial" class="hidden"><div class="tut-step" id="tut-step">1/5</div><div id="tut-text"></div></div>
       <div id="banner" class="hidden"></div>
       <div id="debug-overlay" class="hidden"></div>
+      <div id="perf-overlay" class="hidden"><div id="perf-fps"></div><div id="perf-tier"></div><div id="perf-res"></div></div>
     </div>
 
     <div id="touch-layer" class="hidden">
@@ -203,6 +204,14 @@
             <button type="button" class="choice-btn" role="radio" data-value="ultra">ULTRA</button>
           </div>
           <p class="choice-note">Auto lowers quality if the frame rate drops. Textures, materials and detail changes apply after a reload.</p>
+        </div>
+        <div class="choice" role="radiogroup" aria-labelledby="lbl-showfps">
+          <span id="lbl-showfps">SHOW FPS</span>
+          <div class="choice-row two" id="set-showfps">
+            <button type="button" class="choice-btn" role="radio" data-value="off">OFF</button>
+            <button type="button" class="choice-btn" role="radio" data-value="on">ON</button>
+          </div>
+          <p class="choice-note">Shows frame rate, quality tier and render resolution in game. Press F3 to toggle it any time.</p>
         </div>
         <button class="btn small" data-action="back">BACK</button>
       </div>

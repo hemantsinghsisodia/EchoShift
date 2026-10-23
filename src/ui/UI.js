@@ -66,6 +66,7 @@ export class UI {
       btn.addEventListener('mouseenter', () => handlers.hover?.());
     });
     this.bindSettings();
+    this.bindGraphics();
   }
 
   onAction(action) {
@@ -95,6 +96,29 @@ export class UI {
     bind('set-master', 'out-master', 'master', pct);
     bind('set-music', 'out-music', 'music', pct);
     bind('set-sens', 'out-sens', 'sensitivity', (v) => `${v.toFixed(2)}x`);
+  }
+
+  /** Graphics quality selector: one radio-style button per option, persisted via settingsChanged. */
+  bindGraphics() {
+    const buttons = [...$('set-graphics').querySelectorAll('[data-value]')];
+    const sync = () => {
+      for (const b of buttons) {
+        const on = b.dataset.value === this.settings.graphics;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
+    };
+    for (const b of buttons) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handlers.click?.();
+        this.settings.graphics = b.dataset.value;
+        sync();
+        this.handlers.settingsChanged?.(this.settings);
+      });
+      b.addEventListener('mouseenter', () => this.handlers.hover?.());
+    }
+    sync();
   }
 
   show(id) {

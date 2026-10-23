@@ -1,6 +1,11 @@
+import { GRAPHICS_OPTIONS } from '../render/Quality.js';
+
 const KEY = 'echoShift.settings';
 
-export const DEFAULT_SETTINGS = Object.freeze({ master: 0.8, music: 0.6, sensitivity: 1.0 });
+export const DEFAULT_SETTINGS = Object.freeze({ master: 0.8, music: 0.6, sensitivity: 1.0, graphics: 'auto' });
+
+/** Allowed values for string-valued settings. */
+const ENUMS = Object.freeze({ graphics: GRAPHICS_OPTIONS });
 
 export function loadSettings(storage = globalThis.localStorage) {
   const s = { ...DEFAULT_SETTINGS };
@@ -9,7 +14,12 @@ export function loadSettings(storage = globalThis.localStorage) {
     if (raw) {
       const parsed = JSON.parse(raw);
       for (const k of Object.keys(DEFAULT_SETTINGS)) {
-        if (typeof parsed[k] === 'number' && Number.isFinite(parsed[k])) s[k] = parsed[k];
+        const v = parsed[k];
+        if (ENUMS[k]) {
+          if (ENUMS[k].includes(v)) s[k] = v;
+        } else if (typeof v === 'number' && Number.isFinite(v)) {
+          s[k] = v;
+        }
       }
     }
   } catch {

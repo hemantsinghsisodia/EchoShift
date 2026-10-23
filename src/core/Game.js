@@ -16,8 +16,11 @@ import { TouchControls } from '../ui/TouchControls.js';
 import { loadEchoModel } from '../render/EchoModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
 import { loadLabKit } from '../render/LabDecor.js';
+import { AdaptiveQuality, resolveTier } from '../render/Quality.js';
 
 const LOCK_FALLBACK_MS = 450;
+/** Seconds of load hitches (shader compiles, texture uploads) before adaptive quality starts measuring. */
+const ADAPTIVE_GRACE_S = 5;
 
 /**
  * Top-level game: owns the simulation, renderer, audio and UI, and runs the state machine
@@ -29,8 +32,14 @@ export class Game {
     this.settings = loadSettings();
     this.bus = new EventBus();
     this.sim = new Simulation({ bus: this.bus });
-    this.renderer = new Renderer(container);
-    const quality = isTouchDevice() ? 'low' : 'high';
+    this.graphicsSetting = this.settings.graphics;
+    this.tier = resolveTier(this.graphicsSetting, { touch: isTouchDevice() });
+    this.adaptive = new AdaptiveQuality(this.tier.name, {
+      enabled: this.graphicsSetting === 'auto',
+      startupGrace: ADAPTIVE_GRACE_S,
+    });
+    this.renderer = new Renderer(container, this.tier);
+    const quality = this.tier.legacy;
     this.view = new SceneView(this.sim, this.renderer, quality);
     loadLabSurfaces(quality).then((pack) => {
       if (pack) this.view.applySurfaces(pack);
@@ -50,6 +59,7 @@ export class Game {
       settingsChanged: (s) => {
         saveSettings(s);
         this.audio.applyVolumes();
+        this.syncGraphics();
       },
     });
     this.tutorial = new Tutorial(this.ui, this.sim);
@@ -265,6 +275,8 @@ export class Game {
     this.time += dt;
     const menu = this.state === 'menu';
     const look = menu ? { yaw: Math.sin(this.time * 0.12) * 0.55, pitch: 0.02 + Math.sin(this.time * 0.07) * 0.05 } : { yaw: this.input.yaw, pitch: this.input.pitch };
+    const stepDown = this.adaptive.sample(dt, this.time);
+    if (stepDown) this.applyTier(stepDown);
     this.view.render(alpha, dt, this.time, look);
     this.audio.setListener(this.sim.player.pos, look.yaw);
     if (!menu) {
@@ -274,6 +286,22 @@ export class Game {
     this.touch?.setVisible(this.state === 'playing' && !isPortrait());
     if (this.touch && !menu) this.touch.sync(this.sim);
     if (this.showDebug) this.updateDebug(dt);
+  }
+
+  /** React to a changed graphics setting: re-resolve the tier and toggle adaptive step-down. */
+  syncGraphics() {
+    const setting = this.settings.graphics;
+    if (setting === this.graphicsSetting) return;
+    this.graphicsSetting = setting;
+    this.adaptive.setEnabled(setting === 'auto');
+    this.applyTier(resolveTier(setting, { touch: isTouchDevice() }).name);
+  }
+
+  /** Live-apply a tier by name (pixel ratio, bloom). Textures, decor and MSAA wait for a reload. */
+  applyTier(name) {
+    this.tier = resolveTier(name);
+    this.adaptive.setTier(this.tier.name);
+    this.renderer.applyTier(this.tier);
   }
 
   updateDebug(dt) {
@@ -287,7 +315,7 @@ export class Game {
       const info = this.renderer.info.render;
       const p = this.sim.player.pos;
       this.ui.debug(
-        `FPS ${f.value.toFixed(0)}  calls ${info.calls}  tris ${info.triangles}\n` +
+        `FPS ${f.value.toFixed(0)}  calls ${info.calls}  tris ${info.triangles}  tier ${this.tier.name}${this.adaptive.enabled ? ' (auto)' : ''}\n` +
           `room ${this.sim.room.index + 1} clock ${(this.sim.room.clock / TICK_RATE).toFixed(2)}s  state ${this.sim.state}/${this.state}\n` +
           `pos ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)}`,
       );

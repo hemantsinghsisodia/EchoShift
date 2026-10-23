@@ -1,0 +1,163 @@
+/** Graphics quality tiers, lowest to highest. */
+export const TIER_ORDER = ['low', 'medium', 'high', 'ultra'];
+
+/** Values accepted by the `graphics` setting: 'auto' plus every tier name. */
+export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
+
+/**
+ * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
+ * build, so Phase 1 changes nothing visually. Fields for later phases (ao, shadows, godRays,
+ * filmFx, planarFloor, bloom.levels, smaa) are declared here but not consumed yet.
+ * `legacy` maps to the old 'low'|'high' strings; textureSize and decorDensity are boot-only.
+ */
+export const TIERS = Object.freeze({
+  low: Object.freeze({
+    name: 'low',
+    legacy: 'low',
+    pixelRatioCap: 1,
+    touchPixelRatioCap: 1.75,
+    msaaSamples: 4,
+    smaa: false,
+    bloom: Object.freeze({ resolutionScale: 0.5, levels: 4 }),
+    ao: 'off',
+    shadows: Object.freeze({ count: 0, mapSize: 0 }),
+    godRays: false,
+    filmFx: false,
+    textureSize: '512',
+    decorDensity: 0.6,
+    fxBudget: 'low',
+    planarFloor: false,
+  }),
+  medium: Object.freeze({
+    name: 'medium',
+    legacy: 'high',
+    pixelRatioCap: 1.25,
+    touchPixelRatioCap: 1.75,
+    msaaSamples: 4,
+    smaa: false,
+    bloom: Object.freeze({ resolutionScale: 0.75, levels: 5 }),
+    ao: 'half',
+    shadows: Object.freeze({ count: 0, mapSize: 0 }),
+    godRays: false,
+    filmFx: false,
+    textureSize: '1k',
+    decorDensity: 1,
+    fxBudget: 'high',
+    planarFloor: false,
+  }),
+  high: Object.freeze({
+    name: 'high',
+    legacy: 'high',
+    pixelRatioCap: 1.5,
+    touchPixelRatioCap: 1.75,
+    msaaSamples: 4,
+    smaa: false,
+    bloom: Object.freeze({ resolutionScale: 1, levels: 5 }),
+    ao: 'full',
+    shadows: Object.freeze({ count: 1, mapSize: 1024 }),
+    godRays: true,
+    filmFx: true,
+    textureSize: '1k',
+    decorDensity: 1,
+    fxBudget: 'high',
+    planarFloor: false,
+  }),
+  ultra: Object.freeze({
+    name: 'ultra',
+    legacy: 'high',
+    pixelRatioCap: 2,
+    touchPixelRatioCap: 1.75,
+    msaaSamples: 4,
+    smaa: false,
+    bloom: Object.freeze({ resolutionScale: 1, levels: 6 }),
+    ao: 'full',
+    shadows: Object.freeze({ count: 2, mapSize: 2048 }),
+    godRays: true,
+    filmFx: true,
+    textureSize: '1k',
+    decorDensity: 1,
+    fxBudget: 'high',
+    planarFloor: true,
+  }),
+});
+
+/** Tier object for a `graphics` setting. 'auto' (or anything unknown) is low on touch, else high. */
+export function resolveTier(setting, { touch = false } = {}) {
+  if (Object.hasOwn(TIERS, setting)) return TIERS[setting];
+  return touch ? TIERS.low : TIERS.high;
+}
+
+/** Canvas pixel ratio for a tier: the device ratio clamped to the tier's cap (touch has its own cap). */
+export function pixelRatioFor(tier, devicePixelRatio, touch) {
+  const cap = touch ? tier.touchPixelRatioCap : tier.pixelRatioCap;
+  return Math.min(devicePixelRatio || 1, cap);
+}
+
+/**
+ * Watches frame times and suggests a lower tier after sustained low FPS. It only ever steps
+ * down, one tier at a time, never below 'low', and waits out a cooldown after any change.
+ * Frames at or above `maxDt` (tab hidden, long stalls; FixedLoop clamps dt to 0.25) are ignored.
+ */
+export class AdaptiveQuality {
+  constructor(tierName = 'high', {
+    enabled = true,
+    fpsThreshold = 50,
+    windowSeconds = 3,
+    cooldownSeconds = 8,
+    startupGrace = 0,
+    maxDt = 0.25,
+  } = {}) {
+    this.tier = tierName;
+    this.enabled = enabled;
+    this.fpsThreshold = fpsThreshold;
+    this.windowSeconds = windowSeconds;
+    this.cooldownSeconds = cooldownSeconds;
+    this.startupGrace = startupGrace;
+    this.maxDt = maxDt;
+    this.frames = [];
+    this.sum = 0;
+    this.holdUntil = null;
+  }
+
+  /** Switch the tracked tier (user choice or applied step) and restart the measuring window. */
+  setTier(tierName) {
+    this.tier = tierName;
+    this.reset();
+  }
+
+  /** Auto mode on/off; toggling restarts the measuring window. */
+  setEnabled(enabled) {
+    this.enabled = enabled;
+    this.reset();
+  }
+
+  reset() {
+    this.frames.length = 0;
+    this.sum = 0;
+  }
+
+  /** Feed one frame. Returns the tier name to step down to, or null. */
+  sample(dtSeconds, nowSeconds) {
+    if (!this.enabled) return null;
+    if (this.holdUntil === null) this.holdUntil = nowSeconds + this.startupGrace;
+    if (nowSeconds < this.holdUntil) return null;
+    if (!(dtSeconds > 0) || dtSeconds >= this.maxDt) return null;
+
+    this.frames.push(dtSeconds);
+    this.sum += dtSeconds;
+    while (this.frames.length > 1 && this.sum - this.frames[0] >= this.windowSeconds) {
+      this.sum -= this.frames.shift();
+    }
+    if (this.sum < this.windowSeconds) return null;
+
+    const fps = this.frames.length / this.sum;
+    if (fps >= this.fpsThreshold) return null;
+    const index = TIER_ORDER.indexOf(this.tier);
+    if (index <= 0) return null;
+
+    this.tier = TIER_ORDER[index - 1];
+    this.reset();
+    this.holdUntil = nowSeconds + this.cooldownSeconds;
+    return this.tier;
+  }
+}

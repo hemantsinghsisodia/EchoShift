@@ -222,6 +222,31 @@ input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 14p
 input[type='range']::-moz-range-track { height: 4px; background: linear-gradient(90deg, var(--blue-dim), var(--purple)); }
 input[type='range']::-moz-range-thumb { width: 12px; height: 12px; background: #fff; border: none; box-shadow: 0 0 10px var(--blue); cursor: pointer; }
 
+.choice { padding: 10px 0; font-size: 13px; letter-spacing: 0.2em; }
+.choice-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
+.choice-btn {
+  font-family: var(--font);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  min-height: 40px;
+  padding: 8px 4px;
+  color: rgba(215, 228, 255, 0.75);
+  background: rgba(42, 108, 255, 0.08);
+  border: 1px solid rgba(90, 160, 255, 0.35);
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s, color 0.15s;
+}
+.choice-btn:hover, .choice-btn:focus-visible { outline: none; color: #fff; background: rgba(42, 108, 255, 0.3); }
+.choice-btn.on {
+  color: #fff;
+  background: linear-gradient(90deg, rgba(42, 108, 255, 0.55), rgba(176, 107, 255, 0.45));
+  border-color: var(--blue);
+  box-shadow: 0 0 14px rgba(70, 168, 255, 0.45);
+}
+.dialog p.choice-note { margin: 8px 0 0; font-size: 11px; letter-spacing: 0.08em; line-height: 1.5; color: rgba(140, 170, 220, 0.6); }
+body.touch .choice-btn { min-height: 48px; }
+@media (max-width: 480px) { .choice-btn, body.touch .choice-btn { font-size: 10px; letter-spacing: 0.04em; padding: 8px 0; } }
+
 .briefing h2 { font-size: 22px; }
 .briefing .btn { margin-top: 12px; width: 100%; }
 

@@ -365,9 +365,6 @@ export class SceneView {
   setTimelinePreview(echo, trackTick) {
     if (!this.timelineGhost) {
       this.timelineGhost = new EchoView(echo, this.geos, { quality: this.quality, preview: true });
-      this.timelineGhost.group.traverse((node) => {
-        if (node.material?.uniforms?.uIntensity) node.material.uniforms.uIntensity.value = 0.35;
-      });
       this.scene.add(this.timelineGhost.group);
     }
     const sample = echo.track.sample(trackTick, { i: 0 }, this.sim.room.platforms, {});

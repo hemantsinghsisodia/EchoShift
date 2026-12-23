@@ -13,7 +13,8 @@ Every body segment is a surface of rounded cross-sections, so each point on it h
 address space, then raised off the surface.
 
 One mesh, one material. Vertex colour: R = part kind / 255, G = baked shading (255 = open), B = distance along a
-circuit line from the chest device (0 elsewhere), A = 255.
+circuit line from the chest device (0 elsewhere), A = 0 on the outer edge of a plate's chamfer and 255 elsewhere, so
+the game can draw that edge bright.
 """
 
 import json
@@ -134,16 +135,16 @@ class Mesh:
     """Triangles with one normal, kind, weighting and line distance per vertex. Identical vertices are shared."""
 
     def __init__(self):
-        self.p, self.n, self.kind, self.w, self.line = [], [], [], [], []
+        self.p, self.n, self.kind, self.w, self.line, self.edge = [], [], [], [], [], []
         self.tris = []
         self.lookup = {}
         self.parts = {}
         self.part = 'other'
 
-    def v(self, p, n, kind, weights, line=0.0):
+    def v(self, p, n, kind, weights, line=0.0, edge=False):
         n = n.normalized()
         key = (round(p.x, 5), round(p.y, 5), round(p.z, 5), round(n.x, 2), round(n.y, 2), round(n.z, 2), kind,
-               round(line, 2))
+               round(line, 2), edge)
         i = self.lookup.get(key)
         if i is None:
             i = self.lookup[key] = len(self.p)
@@ -152,6 +153,7 @@ class Mesh:
             self.kind.append(kind)
             self.w.append(weights)
             self.line.append(line)
+            self.edge.append(edge)
         return i
 
     def tri(self, a, b, c):
@@ -289,11 +291,11 @@ class Body:
         def address(p):
             return math.degrees(p[0] / r), p[1]
 
-        def vert(p, h, n=None):
+        def vert(p, h, n=None, edge=False):
             u, v = address(p)
             normal = surf.normal(u, v)
             point = surf.point(u, v)
-            return self.mesh.v(point + normal * h, normal if n is None else n, kind, weight(point))
+            return self.mesh.v(point + normal * h, normal if n is None else n, kind, weight(point), edge=edge)
 
         first = len(self.mesh.tris)
         top = [vert(p, height) for p in pts]
@@ -307,10 +309,10 @@ class Body:
             out = (out - n * out.dot(n)).normalized()
             rows[0].append(vert(p, height))
             if lip:
-                rows[1].append(vert(q, height - chamfer * 0.8, n + out * 1.1))
+                rows[1].append(vert(q, height - chamfer * 0.8, n + out * 1.1, edge=True))
                 rows[2].append(vert(q, base, out + n * 0.1))
             else:
-                rows[1].append(vert(q, base, out + n * 0.45))
+                rows[1].append(vert(q, base, out + n * 0.45, edge=True))
         for upper, lower in zip(rows, rows[1:]):
             for i in range(len(outer)):
                 j = (i + 1) % len(outer)
@@ -364,10 +366,10 @@ class Body:
         """
         mesh = self.mesh
 
-        def vert(u, v, h, n=None):
+        def vert(u, v, h, n=None, edge=False):
             normal = surf.normal(u, v)
             point = surf.point(u, v)
-            return mesh.v(point + normal * h, normal if n is None else n, kind, weight(point))
+            return mesh.v(point + normal * h, normal if n is None else n, kind, weight(point), edge=edge)
 
         first = len(mesh.tris)
         last = rings[-1]
@@ -383,7 +385,7 @@ class Body:
             n = surf.normal(u, v)
             out = surf.point(u, v) - surf.point(u, v - chamfer)
             out = (out - n * out.dot(n)).normalized()
-            lip.append(vert(u, v, height - chamfer * 0.8, n + out * 1.1))
+            lip.append(vert(u, v, height - chamfer * 0.8, n + out * 1.1, edge=True))
             wall.append(vert(u, v, base, out + n * 0.1))
         rows += [lip, wall]
         count = len(edge)
@@ -1345,7 +1347,8 @@ def arrays(mesh, shade, rig):
     remap = {old: new for new, old in enumerate(used)}
     position = np.array([mesh.p[i] for i in used], '<f4') / np.float32(SCALE)
     normal = np.array([mesh.n[i] for i in used], '<f4')
-    color = np.array([[mesh.kind[i], round(shade[i] * 255), round(mesh.line[i] * 255), 255] for i in used], 'u1')
+    color = np.array([[mesh.kind[i], round(shade[i] * 255), round(mesh.line[i] * 255), 0 if mesh.edge[i] else 255]
+                      for i in used], 'u1')
     joints = np.zeros((len(used), 4), 'u1')
     weights = np.zeros((len(used), 4), 'u1')
     for row_, i in enumerate(used):

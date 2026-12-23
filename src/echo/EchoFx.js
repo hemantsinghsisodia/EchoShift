@@ -4,6 +4,26 @@ import { NO_REFLECTION_LAYER } from '../render/FloorReflector.js';
 /** Horizontal speed above which the motion ribbon records a new point. */
 export const TRAIL_SPEED = 0.5;
 
+let sprite = null;
+
+/** A soft round dot, made once and shared: a bare point is drawn as a square. */
+function moteSprite() {
+  if (sprite) return sprite;
+  const size = 16;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
+      data.set([255, 255, 255, Math.round(255 * Math.max(0, Math.min(1, (1 - r) * 2.2)))], (y * size + x) * 4);
+    }
+  }
+  sprite = new THREE.DataTexture(data, size, size);
+  sprite.magFilter = THREE.LinearFilter;
+  sprite.minFilter = THREE.LinearFilter;
+  sprite.needsUpdate = true;
+  return sprite;
+}
+
 /** Extra draw-call budget. Touch quality uses the shorter trail and fewer motes. */
 export function fxBudget(quality) {
   if (quality === 'low') return { trail: 8, particles: 12 };
@@ -11,37 +31,25 @@ export function fxBudget(quality) {
 }
 
 /**
- * Hologram extras for one Echo: a spinning chrono-ring bone, a world-space motion
- * ribbon, a pulsing floor ring and rising projector motes. The ribbon and motes are
- * skipped for the timeline ghost.
+ * Hologram extras for one Echo: a world-space motion ribbon, a soft glow on the floor under
+ * its feet and rising projector motes. All are skipped for the timeline ghost.
  */
 export class EchoFx {
-  constructor(group, hue, quality = 'high', preview = false) {
+  constructor(group, look, quality = 'high', preview = false) {
     this.group = group;
     this.preview = preview;
     this.budget = fxBudget(quality);
     this.trail = [];
-    this.ringAngle = 0;
-    this.ringBone = null;
-    this.ringRest = null;
-    this.chest = null;
     this._world = new THREE.Vector3();
     this._local = new THREE.Vector3();
     this._inverse = new THREE.Matrix4();
-    this.hue = hue;
-    this.pulse = null;
+    this.floor = null;
     this.trailMesh = null;
     this.points = null;
     if (preview) return;
-    this._buildPulse(hue);
-    this._buildTrail(hue);
-    this._buildParticles(hue);
-  }
-
-  attachRig(rig) {
-    this.ringBone = rig.getObjectByName('ChronoRing');
-    this.ringRest = this.ringBone ? this.ringBone.quaternion.clone() : null;
-    this.chest = rig.getObjectByName('Torso') || rig.getObjectByName('Abdomen') || rig.getObjectByName('Hips');
+    this._buildFloor(look);
+    this._buildTrail(look);
+    this._buildParticles(look);
   }
 
   /**
@@ -67,19 +75,12 @@ export class EchoFx {
 
   update({ dt, speed, swapped, frozen, dissolve, x, y, z, time }) {
     this.noteMotion({ speed, swapped, x, y, z });
-    if (this.ringBone && this.ringRest) {
-      if (!frozen) this.ringAngle += dt * 2.4;
-      this.ringBone.quaternion.copy(this.ringRest);
-      this.ringBone.rotateY(this.ringAngle);
-    }
     if (this.preview) return;
     this._writeTrail(dissolve);
     this._stepParticles(dt, dissolve, frozen);
-    if (this.pulse) {
-      const k = (time % 1.4) / 1.4;
-      this.pulse.scale.setScalar(0.85 + k * 1.15);
-      this.pulse.material.opacity = dissolve * (1 - k) * 0.85;
-    }
+    const floor = this.floor.material.uniforms;
+    floor.uOpacity.value = dissolve;
+    floor.uRing.value = 0.8 + (frozen ? 0 : 0.03 * Math.sin(time * 2.4));
   }
 
   dispose() {
@@ -87,25 +88,56 @@ export class EchoFx {
     this.trailMesh?.material.dispose();
     this.points?.geometry.dispose();
     this.points?.material.dispose();
-    this.pulse?.geometry.dispose();
-    this.pulse?.material.dispose();
+    this.floor?.geometry.dispose();
+    this.floor?.material.dispose();
   }
 
-  _buildPulse(hue) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color().setHSL(0.55 + hue, 1, 0.65).multiplyScalar(2.2),
+  /** A soft blue pool under the feet with a thin ring in it. It also grounds the figure where nothing casts shadows. */
+  _buildFloor(look) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uGlow: { value: look.base.clone().lerp(look.line, 0.35) },
+        uLine: { value: look.line.clone() },
+        uRing: { value: 0.8 },
+        uOpacity: { value: 0 },
+      },
+      vertexShader: `
+        varying vec2 vAt;
+        void main() {
+          vAt = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uGlow;
+        uniform vec3 uLine;
+        uniform float uRing;
+        uniform float uOpacity;
+        varying vec2 vAt;
+        void main() {
+          float r = length(vAt);
+          float pool = 0.6 * (1.0 - smoothstep(0.05, 1.0, r));
+          float thin = max(fwidth(r), 0.012);
+          float ring = 0.85 * (1.0 - smoothstep(thin, thin * 2.4, abs(r - uRing)));
+          float a = max(pool, ring) * uOpacity;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(mix(uGlow, uLine, ring), a);
+        }
+      `,
       transparent: true,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
     });
-    this.pulse = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.7, 40), mat);
-    this.pulse.rotation.x = -Math.PI / 2;
-    this.pulse.position.y = 0.045;
-    this.group.add(this.pulse);
+    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), mat);
+    this.floor.name = 'echoFloor';
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = 0.015;
+    this.group.add(this.floor);
   }
 
-  _buildTrail(hue) {
+  _buildTrail(look) {
     const n = this.budget.trail;
     const positions = new Float32Array(n * 2 * 3);
     const fade = new Float32Array(n * 2);
@@ -114,7 +146,7 @@ export class EchoFx {
     geo.setAttribute('aFade', new THREE.BufferAttribute(fade, 1));
     const mat = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color().setHSL(0.55 + hue, 1, 0.62).multiplyScalar(1.8) },
+        uColor: { value: look.line.clone() },
         uOpacity: { value: 1 },
       },
       vertexShader: `
@@ -130,13 +162,12 @@ export class EchoFx {
         uniform float uOpacity;
         varying float vFade;
         void main() {
-          float a = vFade * uOpacity;
-          gl_FragColor = vec4(uColor * a, a);
+          float a = vFade * uOpacity * 0.6;
+          gl_FragColor = vec4(uColor, a);
         }
       `,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
     this.trailMesh = new THREE.Mesh(geo, mat);
@@ -184,7 +215,7 @@ export class EchoFx {
     mesh.geometry.setDrawRange(0, n * 2);
   }
 
-  _buildParticles(hue) {
+  _buildParticles(look) {
     const count = this.budget.particles;
     const positions = new Float32Array(count * 3);
     this.motes = [];
@@ -200,10 +231,10 @@ export class EchoFx {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     const mat = new THREE.PointsMaterial({
-      color: new THREE.Color().setHSL(0.55 + hue, 1, 0.7).multiplyScalar(2),
-      size: 0.045,
+      color: look.line.clone(),
+      map: moteSprite(),
+      size: 0.03,
       transparent: true,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
     });

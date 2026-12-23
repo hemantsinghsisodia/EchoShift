@@ -269,17 +269,48 @@ describe('the Echo suit', () => {
   it('hands the material the kinds, shading and line distance', () => {
     const packed = mesh.geometry.getAttribute('color');
     const geometry = prepareSuit(mesh.geometry.clone());
-    const [kind, shade, line, mask] = ['aKind', 'aShade', 'aLine', 'color'].map((n) => geometry.getAttribute(n));
-    expect(mask.itemSize).toBe(3);
+    const [kind, shade, line, rim] = ['aKind', 'aShade', 'aLine', 'aRim'].map((n) => geometry.getAttribute(n));
+    let edges = 0;
+    // The packed colour is not uploaded a second time.
+    expect(geometry.getAttribute('color')).toBeUndefined();
     for (let i = 0; i < packed.count; i++) {
       expect(kind.getX(i)).toBe(Math.round(kinds[i]));
       expect(shade.getX(i)).toBeCloseTo(packed.getY(i), 5);
       expect(line.getX(i)).toBeCloseTo(packed.getZ(i), 5);
       if (kind.getX(i) !== ECHO_KIND.line) expect(line.getX(i)).toBe(0);
-      if (kind.getX(i) === ECHO_KIND.visor) expect(mask.getX(i) + mask.getY(i) + mask.getZ(i)).toBe(0);
-      if (kind.getX(i) === ECHO_KIND.armour) expect(mask.getX(i)).toBeCloseTo(shade.getX(i), 5);
+      // An edge is a flag on armour: nothing else is drawn with one.
+      expect([0, 1]).toContain(rim.getX(i));
+      if (rim.getX(i) === 1) {
+        expect(kind.getX(i)).toBe(ECHO_KIND.armour);
+        edges++;
+      }
     }
+    expect(edges).toBeGreaterThan(400);
     // Asked again, it leaves the split attributes alone.
     expect(prepareSuit(geometry).getAttribute('aShade')).toBe(shade);
+  });
+
+  it('gives the outline one normal wherever hard edges meet, and says where the lens is', () => {
+    const geometry = prepareSuit(mesh.geometry.clone());
+    const position = geometry.getAttribute('position');
+    const smooth = geometry.getAttribute('aSmooth');
+    const seen = new Map();
+    let shared = 0;
+    for (let i = 0; i < position.count; i++) {
+      const at = [position.getX(i), position.getY(i), position.getZ(i)].map((v) => v.toFixed(4)).join();
+      const n = new THREE.Vector3().fromBufferAttribute(smooth, i);
+      expect(n.length()).toBeCloseTo(1, 4);
+      if (seen.has(at)) {
+        shared++;
+        expect(n.distanceTo(seen.get(at))).toBeLessThan(1e-4);
+      } else seen.set(at, n);
+    }
+    expect(shared).toBeGreaterThan(500);
+    const { x, y, r } = geometry.userData.lens;
+    expect(Math.abs(x)).toBeLessThan(0.1);
+    expect(y * ECHO_SCALE).toBeGreaterThan(1.1);
+    expect(y * ECHO_SCALE).toBeLessThan(1.4);
+    expect(r * ECHO_SCALE).toBeGreaterThan(0.02);
+    expect(r * ECHO_SCALE).toBeLessThan(0.05);
   });
 });

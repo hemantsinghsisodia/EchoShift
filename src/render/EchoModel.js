@@ -10,7 +10,6 @@ export const ECHO_KIND = { suit: 0, armour: 1, line: 2, visor: 3, lens: 4, trim:
 
 let template = null;
 let clips = null;
-let circuits = null;
 let pending = null;
 
 /**
@@ -21,49 +20,27 @@ export function loadEchoModel() {
   if (template) return Promise.resolve(true);
   if (pending) return pending;
   pending = new Promise((resolve) => {
-    const loader = new GLTFLoader();
-    const model = new Promise((done) => {
-      loader.load(
-        import.meta.env.BASE_URL + 'models/echo.glb',
-        (gltf) => {
-          template = normalize(gltf.scene);
-          clips = {
-            idle: clipNamed(gltf.animations, 'idle'),
-            walk: clipNamed(gltf.animations, 'walk'),
-            run: clipNamed(gltf.animations, 'run'),
-            jump: clipNamed(gltf.animations, 'jump'),
-          };
-          done(true);
-        },
-        undefined,
-        () => done(false),
-      );
-    });
-    const mask = new Promise((done) => {
-      new THREE.TextureLoader().load(
-        import.meta.env.BASE_URL + 'textures/echo_circuits.webp',
-        (tex) => {
-          tex.colorSpace = THREE.NoColorSpace;
-          tex.flipY = true;
-          circuits = tex;
-          done();
-        },
-        undefined,
-        () => done(),
-      );
-    });
-    Promise.all([model, mask]).then(([ok]) => resolve(ok));
+    new GLTFLoader().load(
+      import.meta.env.BASE_URL + 'models/echo.glb',
+      (gltf) => {
+        template = normalize(gltf.scene);
+        clips = {
+          idle: clipNamed(gltf.animations, 'idle'),
+          walk: clipNamed(gltf.animations, 'walk'),
+          run: clipNamed(gltf.animations, 'run'),
+          jump: clipNamed(gltf.animations, 'jump'),
+        };
+        resolve(true);
+      },
+      undefined,
+      () => resolve(false),
+    );
   });
   return pending;
 }
 
 export function echoModelReady() {
   return template != null && clips?.idle != null;
-}
-
-/** Circuit-line mask baked with the suit. Null until the texture load finishes. */
-export function echoCircuitMap() {
-  return circuits;
 }
 
 /** A fresh rig. SkeletonUtils.clone keeps skinning intact; plain clone() does not. */
@@ -73,8 +50,9 @@ export function cloneEchoModel() {
 }
 
 /**
- * Splits the suit's packed vertex colour into `aKind`, `aShade` and `aLine` (distance along a
- * circuit line), and leaves in `color` the plate, trim and glow masks the Echo material reads.
+ * Splits the suit's packed vertex colour into the attributes the Echo material reads: `aKind`, `aShade`, `aLine`
+ * (distance along a circuit line) and `aRim` (1 on the outer edge of a plate's chamfer). Also adds `aSmooth`, the normal with hard edges smoothed over, and notes where the
+ * device's lens sits (`userData.lens`: its middle and radius in the rest pose).
  */
 export function prepareSuit(geometry) {
   const packed = geometry.getAttribute('color');
@@ -83,22 +61,65 @@ export function prepareSuit(geometry) {
   const kind = new Float32Array(count);
   const shade = new Float32Array(count);
   const line = new Float32Array(count);
-  const mask = new Float32Array(count * 3);
-  const { armour, line: circuit, lens, trim } = ECHO_KIND;
+  const rim = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    const k = Math.round(packed.getX(i) * 255);
-    kind[i] = k;
+    kind[i] = Math.round(packed.getX(i) * 255);
     shade[i] = packed.getY(i);
     line[i] = packed.getZ(i);
-    mask[i * 3] = k === armour || k === trim ? shade[i] : 0;
-    mask[i * 3 + 1] = k === circuit ? 1 : 0;
-    mask[i * 3 + 2] = k === lens ? 1 : k === circuit ? 0.45 : 0;
+    rim[i] = 1 - packed.getW(i);
   }
   geometry.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
   geometry.setAttribute('aShade', new THREE.BufferAttribute(shade, 1));
   geometry.setAttribute('aLine', new THREE.BufferAttribute(line, 1));
-  geometry.setAttribute('color', new THREE.BufferAttribute(mask, 3));
+  geometry.setAttribute('aRim', new THREE.BufferAttribute(rim, 1));
+  geometry.setAttribute('aSmooth', smoothNormals(geometry));
+  geometry.deleteAttribute('color');
+  geometry.userData.lens = discOf(geometry, kind, ECHO_KIND.lens);
   return geometry;
+}
+
+/** The attributes of `prepareSuit` for a plain shape, all one kind of part: what the procedural body wears. */
+export function markPart(geometry, kind) {
+  const count = geometry.getAttribute('position').count;
+  geometry.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(count).fill(kind), 1));
+  geometry.setAttribute('aShade', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
+  geometry.setAttribute('aLine', new THREE.BufferAttribute(new Float32Array(count), 1));
+  geometry.setAttribute('aRim', new THREE.BufferAttribute(new Float32Array(count), 1));
+  geometry.setAttribute('aSmooth', smoothNormals(geometry));
+  return geometry;
+}
+
+/** One normal per place, shared by the vertices that meet there, so the inflated outline has no cracks. */
+function smoothNormals(geometry) {
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const sums = new Map();
+  const mine = [];
+  for (let i = 0; i < position.count; i++) {
+    const key = `${position.getX(i).toFixed(4)},${position.getY(i).toFixed(4)},${position.getZ(i).toFixed(4)}`;
+    let sum = sums.get(key);
+    if (!sum) sums.set(key, (sum = new THREE.Vector3()));
+    sum.x += normal.getX(i);
+    sum.y += normal.getY(i);
+    sum.z += normal.getZ(i);
+    mine.push(sum);
+  }
+  const out = new Float32Array(position.count * 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) v.copy(mine[i]).normalize().toArray(out, i * 3);
+  return new THREE.BufferAttribute(out, 3);
+}
+
+/** Middle and radius, seen from the front, of the vertices of one kind. */
+function discOf(geometry, kinds, kind) {
+  const position = geometry.getAttribute('position');
+  const points = [];
+  for (let i = 0; i < position.count; i++) {
+    if (kinds[i] === kind) points.push(new THREE.Vector3().fromBufferAttribute(position, i));
+  }
+  const centre = points.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(points.length || 1);
+  const radius = points.reduce((most, p) => Math.max(most, Math.hypot(p.x - centre.x, p.y - centre.y)), 0);
+  return { x: centre.x, y: centre.y, z: centre.z, r: radius || 1 };
 }
 
 function normalize(scene) {

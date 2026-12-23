@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createEchoMaterial, createOutlineMaterial } from './EchoMaterial.js';
+import { createEchoMaterials, echoLook } from './EchoMaterial.js';
 import { FLAG_WALKING, FLAG_SPRINTING, FLAG_JUMPING } from '../player/Player.js';
-import { cloneEchoModel, echoCircuitMap, echoModelReady } from '../render/EchoModel.js';
+import { ECHO_KIND, cloneEchoModel, echoModelReady, markPart } from '../render/EchoModel.js';
 import { EchoFx } from './EchoFx.js';
 
 const FADE = 0.2;
@@ -12,6 +12,15 @@ const IDLE_EXIT = 0.5;
 const RUN_ENTER = 2.9;
 const RUN_EXIT = 2.4;
 const PITCH_AXIS = new THREE.Vector3(1, 0, 0);
+/** How strongly the timeline preview ghost shows, against a live Echo's 1. */
+const PREVIEW_STRENGTH = 0.35;
+/**
+ * The figure's passes, in drawing order: its depth, its rim, then its colour. Every Echo's depth goes down before any
+ * colour, so two of them standing in each other resolve per pixel instead of by which is drawn first.
+ */
+const PASSES = [['depth', -2], ['outline', -1], ['body', 0]];
+/** A sphere around every pose of the figure, in metres from its feet, for culling and depth sorting. */
+const BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 1.65);
 
 /**
  * Render-side hologram for an Echo. Uses the rigged human when it has loaded, otherwise the
@@ -23,21 +32,14 @@ export class EchoView {
     this.geos = geos;
     this.quality = opts.quality || 'high';
     this.preview = !!opts.preview;
-    const hue = ((echo.serial - 1) % 4) * 0.045;
-    this.mat = createEchoMaterial(hue);
-    this.outline = createOutlineMaterial(hue);
-    this.hue = hue;
+    this.strength = this.preview ? PREVIEW_STRENGTH : 1;
+    this.look = echoLook(echo.serial);
+    this.mats = createEchoMaterials(this.look);
+    this.mats.body.uniforms.uStrength.value = this.strength;
     this.group = new THREE.Group();
     this.body = new THREE.Group();
     this.group.add(this.body);
 
-    this.visorMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color().setHSL(0.8 + hue, 1, 0.7).multiplyScalar(3),
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.visorOwnsGeometry = false;
     this.legs = null;
     this.arms = null;
     this.head = null;
@@ -51,31 +53,29 @@ export class EchoView {
     this._parentWorld = new THREE.Quaternion();
     this._pitchQuat = new THREE.Quaternion();
     this.rig = null;
+    this.clips = null;
     this.mixer = null;
     this.actions = null;
     this.clipName = null;
     this.previewSample = null;
+    // Shapes made for the procedural body, freed with it.
+    this.ownGeometries = [];
 
     // Body meshes that cast a shadow once the hologram has fully materialised (see update()).
     this.casters = [];
-    this.fx = new EchoFx(this.group, hue, this.quality, this.preview);
+    this.fx = new EchoFx(this.group, this.look, this.quality, this.preview);
     if (!this.buildRig()) this.buildProcedural();
 
-    this.ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color().setHSL(0.55 + hue, 1, 0.6).multiplyScalar(2.5),
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.ring = new THREE.Mesh(geos.ring, this.ringMat);
-    this.ring.rotation.x = -Math.PI / 2;
-    this.ring.position.y = 0.03;
-    this.ring.scale.setScalar(1.0);
-    this.group.add(this.ring);
-
-    this.badge = makeBadge(echo.serial, hue);
+    this.badge = makeBadge(echo.serial, this.look);
     this.badge.position.y = 2.15;
+    this.badge.material.opacity = this.strength;
+    // The preview ghost is never updated, so its badge turns to the camera as it is drawn.
+    if (this.preview) {
+      this.badge.onBeforeRender = (renderer, scene, camera) => {
+        this.badge.quaternion.copy(camera.quaternion);
+        this.badge.updateMatrixWorld();
+      };
+    }
     this.group.add(this.badge);
 
     this.walkPhase = 0;
@@ -83,8 +83,6 @@ export class EchoView {
     this.frozenK = 0;
     this.flash = 0;
     this.seenSwap = echo.lastSwapTick;
-    this.outlineBase = this.outline.uniforms.uColor.value.clone();
-    this.outlineIce = new THREE.Color(1.4, 1.9, 2.2);
     this.yaw = echo.yaw;
     this.vel = new THREE.Vector3();
     this.lastPos = new THREE.Vector3(echo.pos.x, echo.pos.y, echo.pos.z);
@@ -95,11 +93,8 @@ export class EchoView {
     if (!cloned) return false;
     const { rig, clips } = cloned;
     this.rig = rig;
+    this.clips = clips;
     this.body.add(rig);
-    // The character is several overlapping meshes. Additive blending would stack them
-    // into a white pillar; standard alpha keeps the hologram readable.
-    this.mat.blending = THREE.NormalBlending;
-    if (this.mat.uniforms.uIntensity.value >= 1) this.mat.uniforms.uIntensity.value = 1.3;
     this.mixer = new THREE.AnimationMixer(rig);
     this.actions = {};
     for (const name of ['idle', 'walk', 'run', 'jump']) {
@@ -117,42 +112,32 @@ export class EchoView {
     rig.traverse((node) => {
       if (node.isSkinnedMesh) meshes.push(node);
     });
-    const map = echoCircuitMap();
-    if (map) this.mat.uniforms.uCircuits.value = map;
-    let hasSuitColor = false;
+    this.body.updateWorldMatrix(true, true);
+    const fromBody = new THREE.Matrix4();
     for (const mesh of meshes) {
-      rgbColor(mesh.geometry);
-      if (mesh.geometry.getAttribute('color')) hasSuitColor = true;
-      mesh.material = this.mat;
-      mesh.frustumCulled = false;
+      // The same sphere for every pass, in the mesh's own space, so a pose never leaves it and the passes sort alike.
+      const bounds = BOUNDS.clone().applyMatrix4(fromBody.copy(mesh.matrixWorld).invert().multiply(this.body.matrixWorld));
+      for (const [pass, order] of PASSES) {
+        const layer = pass === 'body' ? mesh : new THREE.SkinnedMesh(mesh.geometry, this.mats[pass]);
+        if (layer !== mesh) {
+          layer.bind(mesh.skeleton, mesh.bindMatrix);
+          layer.position.copy(mesh.position);
+          layer.quaternion.copy(mesh.quaternion);
+          layer.scale.copy(mesh.scale);
+          mesh.parent.add(layer);
+        }
+        layer.material = this.mats[pass];
+        layer.renderOrder = order;
+        layer.boundingSphere = bounds.clone();
+        layer.frustumCulled = true;
+      }
       this.casters.push(mesh);
-      const shell = new THREE.SkinnedMesh(mesh.geometry, this.outline);
-      shell.bind(mesh.skeleton, mesh.bindMatrix);
-      shell.position.copy(mesh.position);
-      shell.quaternion.copy(mesh.quaternion);
-      shell.scale.copy(mesh.scale);
-      shell.frustumCulled = false;
-      mesh.parent.add(shell);
+      const lens = mesh.geometry.userData.lens;
+      if (lens) this.mats.body.uniforms.uLens.value.set(lens.x, lens.y, lens.z, lens.r);
     }
-    this.fx.attachRig(rig);
     this.headBone = rig.getObjectByName('Head') || rig.getObjectByName('Neck');
     if (this.headBone) {
       rig.updateMatrixWorld(true);
-      if (!hasSuitColor) {
-        const worldScale = this.headBone.getWorldScale(new THREE.Vector3()).x || 1;
-        this.rigVisorMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color().setHSL(0.8 + this.hue, 1, 0.7).multiplyScalar(1.2),
-          transparent: true,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const visor = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.rigVisorMat);
-        visor.scale.set(0.16 / worldScale, 0.035 / worldScale, 0.01 / worldScale);
-        visor.position.set(0, 0.08 / worldScale, 0.11 / worldScale);
-        this.headBone.add(visor);
-        this.visor = visor;
-        this.visorOwnsGeometry = true;
-      }
       this.body.updateWorldMatrix(true, true);
       this.headRestQuat = this.headBone.quaternion.clone();
       const headW = new THREE.Quaternion();
@@ -164,62 +149,66 @@ export class EchoView {
     return true;
   }
 
+  /** Capsules and balls in the same materials, for as long as the model has not arrived. */
   buildProcedural() {
-    const geos = this.geos;
-    ensureColor(geos.capsule);
-    ensureColor(geos.sphere);
-    ensureColor(geos.box);
-    const torso = new THREE.Mesh(geos.capsule, this.mat);
-    torso.scale.set(1, 0.72, 0.8);
-    torso.position.y = 0.95;
-    const torsoOut = new THREE.Mesh(geos.capsule, this.outline);
-    torsoOut.scale.copy(torso.scale);
-    torsoOut.position.copy(torso.position);
+    const shape = (geometry, kind) => {
+      const own = markPart(geometry.clone(), kind);
+      this.ownGeometries.push(own);
+      return own;
+    };
+    const plate = shape(this.geos.capsule, ECHO_KIND.armour);
+    const limb = shape(this.geos.capsule, ECHO_KIND.suit);
+    const skull = shape(this.geos.sphere, ECHO_KIND.armour);
+    const visor = shape(this.geos.box, ECHO_KIND.visor);
 
+    this.part(this.body, plate, [1, 0.72, 0.8], [0, 0.95, 0]);
     this.head = new THREE.Group();
     this.head.position.y = 1.58;
-    const skull = new THREE.Mesh(geos.sphere, this.mat);
-    skull.scale.set(0.34, 0.36, 0.34);
-    const skullOut = new THREE.Mesh(geos.sphere, this.outline);
-    skullOut.scale.copy(skull.scale);
-    const visor = new THREE.Mesh(geos.box, this.visorMat);
-    visor.scale.set(0.26, 0.06, 0.04);
-    visor.position.set(0, 0.02, -0.16);
-    this.visor = visor;
-    this.head.add(skull, skullOut, visor);
+    this.part(this.head, skull, [0.34, 0.36, 0.34], [0, 0, 0]);
+    this.part(this.head, visor, [0.24, 0.07, 0.04], [0, 0.02, -0.155]);
+    this.body.add(this.head);
 
     this.legs = [];
     this.arms = [];
     for (const s of [-1, 1]) {
       const leg = new THREE.Group();
       leg.position.set(0.11 * s, 0.62, 0);
-      const legMesh = new THREE.Mesh(geos.capsule, this.mat);
-      legMesh.scale.set(0.38, 0.4, 0.38);
-      legMesh.position.y = -0.3;
-      leg.add(legMesh);
+      this.part(leg, limb, [0.38, 0.4, 0.38], [0, -0.3, 0]);
       this.legs.push(leg);
       const arm = new THREE.Group();
       arm.position.set(0.3 * s, 1.28, 0);
-      const armMesh = new THREE.Mesh(geos.capsule, this.mat);
-      armMesh.scale.set(0.28, 0.36, 0.28);
-      armMesh.position.y = -0.26;
-      arm.add(armMesh);
+      this.part(arm, limb, [0.28, 0.36, 0.28], [0, -0.26, 0]);
       this.arms.push(arm);
       this.body.add(leg, arm);
     }
-    this.casters.push(torso, skull, ...this.legs.map((l) => l.children[0]), ...this.arms.map((a) => a.children[0]));
-    this.body.add(torso, torsoOut, this.head);
+  }
+
+  /** One shape of the procedural body, in all three passes. */
+  part(parent, geometry, scale, position) {
+    for (const [pass, order] of PASSES) {
+      const mesh = new THREE.Mesh(geometry, this.mats[pass]);
+      mesh.scale.set(...scale);
+      mesh.position.set(...position);
+      mesh.renderOrder = order;
+      parent.add(mesh);
+      if (pass === 'body') this.casters.push(mesh);
+    }
   }
 
   ensureAvatar() {
     if (this.rig || !echoModelReady()) return false;
     this.body.clear();
+    this.freeShapes();
     this.casters = [];
     this.legs = null;
     this.arms = null;
     this.head = null;
-    this.visor = null;
     return this.buildRig();
+  }
+
+  freeShapes() {
+    for (const geometry of this.ownGeometries) geometry.dispose();
+    this.ownGeometries = [];
   }
 
   playClip(name, fade) {
@@ -376,7 +365,7 @@ export class EchoView {
       const near = Math.hypot(camera.position.x - x, camera.position.z - z);
       dissolve *= THREE.MathUtils.smoothstep(near, 0.35, 1.3);
     }
-    const u = this.mat.uniforms;
+    const u = this.mats.body.uniforms;
     u.uTime.value = this.localTime;
     u.uDissolve.value = dissolve * 1.02;
     u.uGlitch.value = glitch * (1 - this.frozenK);
@@ -384,20 +373,12 @@ export class EchoView {
     u.uFlash.value = this.flash;
     const corrupt = e.visualGlitch ? 1 : e.stareTicks > 0 || e.ghostPauseTicks > 0 ? 0.55 : 0;
     u.uCorrupt.value += (corrupt - u.uCorrupt.value) * Math.min(1, dt * 16);
-    this.outline.uniforms.uTime.value = this.localTime;
-    this.outline.uniforms.uColor.value.copy(this.outlineBase).lerp(this.outlineIce, this.frozenK);
-    this.outline.uniforms.uOpacity.value = 0.55 * dissolve * (0.85 + 0.15 * Math.sin(time * 17 + e.serial));
+    u.uOrigin.value.copy(this.group.position);
     // Cast a shadow only when solid, never from the timeline preview ghost. A no-op when shadows are off.
     const casts = !this.preview && dissolve >= 0.98;
     for (const c of this.casters) c.castShadow = casts;
-    this.visorMat.opacity = dissolve;
-    if (this.rigVisorMat) this.rigVisorMat.opacity = dissolve;
-    this.ringMat.opacity = dissolve * (0.6 + 0.4 * Math.sin(time * 4));
-    this.ring.scale.setScalar(0.9 + 0.1 * Math.sin(time * 3));
-    this.badge.material.opacity = dissolve;
+    this.badge.material.opacity = dissolve * this.strength;
     if (camera) this.badge.quaternion.copy(camera.quaternion);
-    const map = echoCircuitMap();
-    if (map && this.mat.uniforms.uCircuits.value !== map) this.mat.uniforms.uCircuits.value = map;
     this.fx.update({
       dt,
       speed,
@@ -417,36 +398,15 @@ export class EchoView {
       if (this.rig) this.mixer.uncacheRoot(this.rig);
       this.mixer = null;
     }
-    this.mat.dispose();
-    this.outline.dispose();
-    this.visorMat.dispose();
-    this.rigVisorMat?.dispose();
-    if (this.visorOwnsGeometry && this.visor) this.visor.geometry.dispose();
-    this.ringMat.dispose();
+    // Each rig clone has its own skeleton and bone texture. The suit's geometry is shared and stays.
+    this.rig?.traverse((node) => node.isSkinnedMesh && node.skeleton.dispose());
+    for (const material of Object.values(this.mats)) material.dispose();
+    this.freeShapes();
     this.badge.material.map.dispose();
     this.badge.material.dispose();
     this.badge.geometry.dispose();
     this.fx.dispose();
   }
-}
-
-function ensureColor(geometry) {
-  if (geometry.getAttribute('color')) return;
-  const count = geometry.getAttribute('position').count;
-  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-}
-
-/** glTF stores the suit mask as RGBA. The hologram shader reads a vec3. */
-function rgbColor(geometry) {
-  const color = geometry.getAttribute('color');
-  if (!color || color.itemSize === 3) return;
-  const arr = new Float32Array(color.count * 3);
-  for (let i = 0; i < color.count; i++) {
-    arr[i * 3] = color.getX(i);
-    arr[i * 3 + 1] = color.getY(i);
-    arr[i * 3 + 2] = color.getZ(i);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(arr, 3));
 }
 
 function clipForMotion(echo, speed, current) {
@@ -466,23 +426,24 @@ function clipForFlags(flags) {
   return 'idle';
 }
 
-function makeBadge(n, hue) {
+/** The Echo's number on a dark plate, so it reads against a pale wall. */
+function makeBadge(n, look) {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 64;
   const g = c.getContext('2d');
-  const col = `hsl(${Math.round((0.55 + hue) * 360)}, 100%, 70%)`;
-  g.strokeStyle = col;
-  g.lineWidth = 4;
+  g.fillStyle = '#071033';
+  g.fillRect(6, 6, 116, 52);
+  g.strokeStyle = `hsl(${Math.round(look.hue * 360)}, 100%, 66%)`;
+  g.lineWidth = 5;
   g.strokeRect(6, 6, 116, 52);
-  g.fillStyle = col;
-  g.font = 'bold 34px Consolas, monospace';
+  g.fillStyle = '#eaf4ff';
+  g.font = 'bold 36px Consolas, monospace';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(`E${n}`, 64, 34);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: new THREE.Color(2, 2, 2) });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.21), mat);
-  return m;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  return new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), mat);
 }

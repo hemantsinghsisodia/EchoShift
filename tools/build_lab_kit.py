@@ -1,0 +1,1684 @@
+"""Models the lab kit after docs/concepts/props-sheet.webp and writes public/models/lab_kit.glb.
+
+Developer tool only (needs Blender 5.2). Run from the repo root:
+
+    blender --background --factory-startup --python tools/build_lab_kit.py -- [--preview DIR]
+
+Everything is authored in the game's axes: x right, y up, z toward the front (the file's +Z). Blender is Z up, so
+vertices are converted on the way in ((x, y, z) -> (x, -z, y)) and the exporter converts them back.
+
+Each part is one node. Material names say what a face is made of (PropKit.js reads them); parts that show a state are
+separate nodes the game draws with its own glow materials. A node's transform is where the game hangs a moving part
+(the lever's hinge, the lens seat, the orb's centre). The vertex colour is baked shading (1 = open).
+
+Exits non-zero when a part is over its triangle budget.
+"""
+
+import math
+import random
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon
+
+ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / 'public' / 'models' / 'lab_kit.glb'
+
+# name -> (file material, linear colour, metalness, roughness). The game overrides all of this per kind.
+MATERIALS = {
+    'metal': ('Kit_Metal', (0.024, 0.028, 0.037), 0.6, 0.45),
+    'paint': ('Kit_Paint', (0.80, 0.77, 0.70), 0.02, 0.5),
+    'brass': ('Kit_Brass', (0.60, 0.40, 0.14), 0.85, 0.35),
+    'steel': ('Kit_Steel', (0.42, 0.43, 0.45), 0.7, 0.4),
+    'orange': ('Kit_Orange', (0.85, 0.22, 0.02), 0.0, 0.45),
+    'emissive': ('Kit_Emissive', (0.10, 0.55, 0.75), 0.3, 0.25),
+    'state': ('Kit_State', (0.02, 0.15, 1.0), 0.0, 0.3),
+}
+
+# Faces whose normals are closer than this (cosine of 50 degrees) meet in a sharp edge.
+BEVEL_FROM = 0.64
+
+# Shading bake: rays per vertex, how far they look (m), how dark full occlusion gets.
+AO_RAYS = 48
+AO_DISTANCE = 0.22
+AO_STRENGTH = 0.7
+AO_FLOOR = 0.42
+
+
+def V(*p):
+    return Vector(p)
+
+
+# ---------------------------------------------------------------------------------------------------- geometry builder
+
+
+class Geo:
+    """Triangles of one part, with one normal per vertex. Identical vertices are shared."""
+
+    def __init__(self):
+        self.p, self.n, self.t = [], [], []
+        self.lookup = {}
+        self.faces_seen = set()
+        self.matrix = Matrix.Identity(4)
+
+    @contextmanager
+    def frame(self, matrix):
+        """Draw in a local frame (used for the tilted console head)."""
+        old = self.matrix
+        self.matrix = old @ matrix
+        try:
+            yield
+        finally:
+            self.matrix = old
+
+    def v(self, p, n):
+        p = self.matrix @ Vector(p)
+        n = (self.matrix.to_3x3() @ Vector(n)).normalized()
+        key = (round(p.x, 5), round(p.y, 5), round(p.z, 5), round(n.x, 3), round(n.y, 3), round(n.z, 3))
+        i = self.lookup.get(key)
+        if i is None:
+            i = self.lookup[key] = len(self.p)
+            self.p.append(p)
+            self.n.append(n)
+        return i
+
+    def tri(self, a, b, c, mat):
+        """A triangle, wound to face the way its vertex normals do. Degenerate and duplicate ones are dropped."""
+        if len({a, b, c}) < 3:
+            return
+        cross = (self.p[b] - self.p[a]).cross(self.p[c] - self.p[a])
+        if cross.length < 1e-9:
+            return
+        if cross.dot(self.n[a] + self.n[b] + self.n[c]) < 0:
+            b, c = c, b
+        key = frozenset((a, b, c))
+        if key in self.faces_seen:
+            return
+        self.faces_seen.add(key)
+        self.t.append((a, b, c, mat))
+
+    def quad(self, a, b, c, d, mat):
+        self.tri(a, b, c, mat)
+        self.tri(a, c, d, mat)
+
+    def mark(self):
+        return len(self.t)
+
+    def cut(self, start, axis, value):
+        """A loop cut: split the triangles drawn since `start` along a plane, so the shading there stays local."""
+        axis = 'xyz'.index(axis)
+        made = {}
+
+        def split(i, j):
+            key = (min(i, j), max(i, j))
+            if key not in made:
+                a, b = self.p[key[0]], self.p[key[1]]
+                k = (value - a[axis]) / (b[axis] - a[axis])
+                normal = self.n[key[0]].lerp(self.n[key[1]], k).normalized()
+                made[key] = len(self.p)
+                self.p.append(a.lerp(b, k))
+                self.n.append(normal)
+            return made[key]
+
+        old, self.t = self.t[start:], self.t[:start]
+        for a, b, c, mat in old:
+            side = [self.p[i][axis] - value for i in (a, b, c)]
+            if max(side) <= 1e-6 or min(side) >= -1e-6:
+                self.t.append((a, b, c, mat))
+                continue
+            low, high = [], []
+            ring = (a, b, c)
+            for k in range(3):
+                i, j = ring[k], ring[(k + 1) % 3]
+                di, dj = side[k], side[(k + 1) % 3]
+                if di <= 1e-6:
+                    low.append(i)
+                if di >= -1e-6:
+                    high.append(i)
+                if (di < -1e-6 and dj > 1e-6) or (di > 1e-6 and dj < -1e-6):
+                    m = split(i, j)
+                    low.append(m)
+                    high.append(m)
+            for poly in (low, high):
+                for k in range(1, len(poly) - 1):
+                    self.t.append((poly[0], poly[k], poly[k + 1], mat))
+
+
+def newell(loop):
+    n = Vector((0, 0, 0))
+    for i, a in enumerate(loop):
+        b = loop[(i + 1) % len(loop)]
+        n += Vector(((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)))
+    return n.normalized()
+
+
+def solid(g, mat, faces, bevel=0.01, skip=(), flat=()):
+    """
+    A polyhedron with a one-segment chamfer on every edge between two drawn faces.
+
+    faces: {id: (outward, [outer loop, hole loops...])}. Each face keeps its own normal right up to the chamfer, which
+    blends between the two neighbours: flat faces stay flat and edges catch the light like rounded ones.
+    skip: ids of hidden faces (not drawn, no chamfer against them). flat: ids whose edges stay sharp.
+    Corners already cut at 45 degrees or less are chamfers of their own and are left as crisp facets.
+    """
+    points, ids = [], {}
+
+    def pid(p):
+        key = (round(p[0], 5), round(p[1], 5), round(p[2], 5))
+        if key not in ids:
+            ids[key] = len(points)
+            points.append(Vector(p))
+        return ids[key]
+
+    prepared = {}
+    for fid, (hint, loops) in faces.items():
+        hint = Vector(hint)
+        done = []
+        for li, loop in enumerate(loops):
+            idx = [pid(p) for p in loop]
+            facing = newell([points[i] for i in idx]).dot(hint)
+            if (li == 0 and facing < 0) or (li > 0 and facing > 0):
+                idx.reverse()
+            done.append(idx)
+        normal = newell([points[i] for i in done[0]])
+        prepared[fid] = (normal, done)
+
+    edges = {}
+    for fid, (_, loops) in prepared.items():
+        for loop in loops:
+            for i, a in enumerate(loop):
+                b = loop[(i + 1) % len(loop)]
+                edges.setdefault((min(a, b), max(a, b)), []).append(fid)
+
+    def width(a, b):
+        owners = edges[(min(a, b), max(a, b))]
+        if len(owners) != 2 or any(f in skip or f in flat for f in owners):
+            return 0.0
+        return bevel if prepared[owners[0]][0].dot(prepared[owners[1]][0]) < BEVEL_FROM else 0.0
+
+    corner, plain = {}, set()
+    for fid, (normal, loops) in prepared.items():
+        if fid in skip:
+            continue
+        for loop in loops:
+            for i, v in enumerate(loop):
+                prev, nxt = loop[i - 1], loop[(i + 1) % len(loop)]
+                in1 = normal.cross((points[v] - points[prev]).normalized()).normalized()
+                in2 = normal.cross((points[nxt] - points[v]).normalized()).normalized()
+                w1, w2 = width(prev, v), width(v, nxt)
+                c = in1.dot(in2)
+                if abs(c) > 0.999:
+                    offset = in1 * max(w1, w2)
+                else:
+                    offset = in1 * ((w1 - c * w2) / (1 - c * c)) + in2 * ((w2 - c * w1) / (1 - c * c))
+                corner[(fid, v)] = g.v(points[v] + offset, normal)
+                if w1 == 0 and w2 == 0:
+                    plain.add((fid, v))
+
+    def across(fid, a, b):
+        return next((f for f in edges[(min(a, b), max(a, b))] if f != fid and f not in skip), None)
+
+    around = {}
+    for fid, (normal, loops) in prepared.items():
+        if fid in skip:
+            continue
+        rings = []
+        for loop in loops:
+            ring = []
+            for i, v in enumerate(loop):
+                prev, nxt = loop[i - 1], loop[(i + 1) % len(loop)]
+                # A face with sharp edges at a corner whose neighbours chamfer each other has that corner cut off.
+                cut_off = []
+                if (fid, v) in plain:
+                    for other in (across(fid, prev, v), across(fid, v, nxt)):
+                        if other is not None and (other, v) in corner:
+                            p = g.p[corner[(other, v)]]
+                            if (p - g.p[corner[(fid, v)]]).length > 1e-5:
+                                cut_off.append(g.v(g.matrix.inverted() @ p, g.matrix.to_3x3().inverted() @ g.n[corner[(fid, v)]]))
+                placed = cut_off or [corner[(fid, v)]]
+                ring.extend(placed)
+                around.setdefault(v, []).extend(placed)
+            rings.append(ring)
+        local = [i for ring in rings for i in ring]
+        world = g.matrix.inverted()
+        shape = [[world @ g.p[i] for i in ring] for ring in rings]
+        for a, b, c in tessellate_polygon(shape):
+            g.tri(local[a], local[b], local[c], mat)
+
+    for (a, b), owners in edges.items():
+        if width(a, b) > 0:
+            f1, f2 = owners
+            g.quad(corner[(f1, a)], corner[(f1, b)], corner[(f2, b)], corner[(f2, a)], mat)
+
+    for indices in around.values():
+        unique = list({(round(g.p[i].x, 5), round(g.p[i].y, 5), round(g.p[i].z, 5)): i for i in indices}.values())
+        if len(unique) < 3:
+            continue
+        mid = sum((g.p[i] for i in unique), Vector()) / len(unique)
+        axis = sum((g.n[i] for i in unique), Vector()).normalized()
+        u = (g.p[unique[0]] - mid).normalized()
+        w = axis.cross(u)
+        unique.sort(key=lambda i: math.atan2((g.p[i] - mid).dot(w), (g.p[i] - mid).dot(u)))
+        for k in range(1, len(unique) - 1):
+            g.tri(unique[0], unique[k], unique[k + 1], mat)
+
+
+AXES = {
+    'x': lambda u, v, t: (t, v, u),
+    'y': lambda u, v, t: (u, t, v),
+    'z': lambda u, v, t: (u, v, t),
+}
+
+
+def area(profile):
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(profile, profile[1:] + profile[:1])) / 2
+
+
+def ccw(profile):
+    return list(profile) if area(list(profile)) > 0 else list(profile)[::-1]
+
+
+def cw(profile):
+    return ccw(profile)[::-1]
+
+
+def side_faces(faces, prefix, loop, m, t0, t1):
+    for i, a in enumerate(loop):
+        b = loop[(i + 1) % len(loop)]
+        out = Vector(m(b[1] - a[1], -(b[0] - a[0]), 0))
+        faces[f'{prefix}{i}'] = (out, [[m(*a, t0), m(*b, t0), m(*b, t1), m(*a, t1)]])
+
+
+def prism(g, mat, profile, axis, t0, t1, bevel=0.012, holes=(), skip=(), flat=()):
+    """
+    A 2D outline extruded along an axis (the outline is (x, y) for 'z', (z, y) for 'x', (x, z) for 'y').
+    Face ids: 'cap0' (at t0), 'cap1' (at t1), 's0'... the sides of the outline, 'h0'... the sides of a hole.
+    """
+    m = AXES[axis]
+    outer = ccw(profile)
+    inner = [cw(h) for h in holes]
+    faces = {
+        'cap0': (-Vector(m(0, 0, 1)), [[m(*a, t0) for a in loop] for loop in [outer, *inner]]),
+        'cap1': (Vector(m(0, 0, 1)), [[m(*a, t1) for a in loop] for loop in [outer, *inner]]),
+    }
+    side_faces(faces, 's', outer, m, t0, t1)
+    for k, hole in enumerate(inner):
+        side_faces(faces, f'h{k}_', hole, m, t0, t1)
+    solid(g, mat, faces, bevel, skip, flat)
+
+
+def recessed(g, mat, outline, hole, axis, t0, t1, depth, bevel=0.012, back=False, skip=()):
+    """A prism with a pocket `depth` deep in its t1 face (and in its t0 face too with `back`)."""
+    m = AXES[axis]
+    outer, inner = ccw(outline), cw(hole)
+    up = Vector(m(0, 0, 1))
+    faces = {
+        'cap1': (up, [[m(*a, t1) for a in outer], [m(*a, t1) for a in inner]]),
+        'floor1': (up, [[m(*a, t1 - depth) for a in inner]]),
+    }
+    side_faces(faces, 'w1_', inner, m, t1 - depth, t1)
+    if back:
+        faces['cap0'] = (-up, [[m(*a, t0) for a in outer], [m(*a, t0) for a in inner]])
+        faces['floor0'] = (-up, [[m(*a, t0 + depth) for a in inner]])
+        side_faces(faces, 'w0_', inner, m, t0, t0 + depth)
+    else:
+        faces['cap0'] = (-up, [[m(*a, t0) for a in outer]])
+    side_faces(faces, 's', outer, m, t0, t1)
+    solid(g, mat, faces, bevel, skip)
+
+
+BOX_FACES = {'-z': 'cap0', '+z': 'cap1', '-y': 's0', '+x': 's1', '+y': 's2', '-x': 's3'}
+
+
+def box(g, mat, x0, x1, y0, y1, z0, z1, bevel=0.012, skip=(), flat=()):
+    prism(g, mat, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 'z', z0, z1, bevel,
+          skip={BOX_FACES[s] for s in skip}, flat={BOX_FACES[s] for s in flat})
+
+
+def hexa(g, mat, low, high, bevel=0.012, skip=()):
+    """A tapered box from its four bottom and four top corners (same order round)."""
+    pts = [Vector(p) for p in (*low, *high)]
+    mid = sum(pts, Vector()) / 8
+    loops = {'-y': low, '+y': high}
+    for i in range(4):
+        loops[f's{i}'] = [low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]]
+    faces = {}
+    for fid, loop in loops.items():
+        centre = sum((Vector(p) for p in loop), Vector()) / 4
+        faces[fid] = (centre - mid, [loop])
+    solid(g, mat, faces, bevel, skip)
+
+
+def rect(hw, hh, cx=0.0, cy=0.0):
+    return [(cx - hw, cy - hh), (cx + hw, cy - hh), (cx + hw, cy + hh), (cx - hw, cy + hh)]
+
+
+def octagon(hw, hh, c, cx=0.0, cy=0.0):
+    """A rectangle with its corners cut off."""
+    return [(cx - hw + c, cy - hh), (cx + hw - c, cy - hh), (cx + hw, cy - hh + c), (cx + hw, cy + hh - c),
+            (cx + hw - c, cy + hh), (cx - hw + c, cy + hh), (cx - hw, cy + hh - c), (cx - hw, cy - hh + c)]
+
+
+def ngon(r, n, cx=0.0, cy=0.0, phase=0.0):
+    return [(cx + r * math.cos(phase + i * 2 * math.pi / n), cy + r * math.sin(phase + i * 2 * math.pi / n)) for i in range(n)]
+
+
+def profile_normals(profile, smooth):
+    """Per segment (normal at its start, normal at its end) for a lathe or sweep outline, outward = (dh, -dr)."""
+    segs = []
+    for a, b in zip(profile, profile[1:]):
+        d = Vector((b[0] - a[0], b[1] - a[1]))
+        segs.append((Vector((d.y, -d.x)).normalized(), d.length))
+    out = [[n, n] for n, _ in segs]
+    for i in range(len(segs) - 1):
+        (na, la), (nb, lb) = segs[i], segs[i + 1]
+        if na.angle(nb, 0) > math.radians(smooth):
+            continue
+        # Face-weighted: a long flat keeps its normal right into a short chamfer.
+        if la > 2.0 * lb:
+            n = na
+        elif lb > 2.0 * la:
+            n = nb
+        else:
+            n = (na + nb).normalized()
+        out[i][1] = n
+        out[i + 1][0] = n
+    return out
+
+
+def lathe(g, mat, profile, seg, at=(0, 0, 0), axis='y', smooth=50, phase=0.0, sweep=2 * math.pi):
+    """
+    Revolve an (r, h) outline around an axis through `at` (h along the axis; '-x' etc. point it the other way).
+    Listed from the outside bottom, up and inward, so the surface faces out.
+    """
+    sign = -1.0 if axis.startswith('-') else 1.0
+    name = axis[-1]
+    origin = Vector(at)
+
+    def place(r, h, a):
+        c, s = math.cos(a) * r, math.sin(a) * r
+        return {'x': (sign * h, c, s), 'y': (c, sign * h, s), 'z': (c, s, sign * h)}[name]
+
+    def direction(n, a):
+        return place(n.x, n.y, a)
+
+    for (a, b), (na, nb) in zip(zip(profile, profile[1:]), profile_normals(profile, smooth)):
+        for j in range(seg):
+            a0, a1 = phase + sweep * j / seg, phase + sweep * (j + 1) / seg
+            q = [
+                g.v(origin + Vector(place(*a, a0)), direction(na, a0)),
+                g.v(origin + Vector(place(*a, a1)), direction(na, a1)),
+                g.v(origin + Vector(place(*b, a1)), direction(nb, a1)),
+                g.v(origin + Vector(place(*b, a0)), direction(nb, a0)),
+            ]
+            if a[0] < 1e-6:
+                q[1] = q[0]
+            if b[0] < 1e-6:
+                q[2] = q[3]
+            g.quad(*q, mat)
+
+
+def arc(g, mat, outline, a0, a1, steps, smooth=50, caps=True):
+    """Sweep a closed (r, z) cross-section round an arc in the XY plane (angles in degrees), with flat end caps."""
+    loop = list(outline)
+    if area(loop) < 0:
+        loop.reverse()
+    closed = loop + [loop[0]]
+    normals = profile_normals(closed, smooth)
+
+    def place(r, z, a):
+        return (r * math.cos(a), r * math.sin(a), z)
+
+    angles = [math.radians(a0 + (a1 - a0) * i / steps) for i in range(steps + 1)]
+    for (p, q), (np_, nq) in zip(zip(closed, closed[1:]), normals):
+        for t0, t1 in zip(angles, angles[1:]):
+            g.quad(g.v(place(*p, t0), place(np_.x, np_.y, t0)), g.v(place(*p, t1), place(np_.x, np_.y, t1)),
+                   g.v(place(*q, t1), place(nq.x, nq.y, t1)), g.v(place(*q, t0), place(nq.x, nq.y, t0)), mat)
+    if caps:
+        for a, sign in ((angles[0], -1), (angles[-1], 1)):
+            normal = (-math.sin(a) * sign, math.cos(a) * sign, 0)
+            ring = [g.v(place(*p, a), normal) for p in loop]
+            for tri in tessellate_polygon([[Vector((p[0], p[1], 0)) for p in loop]]):
+                g.tri(*(ring[i] for i in tri), mat)
+
+
+def tube(g, mat, path, radius, sides, caps=True):
+    """A round tube along a polyline."""
+    path = [Vector(p) for p in path]
+    tangents = []
+    for i in range(len(path)):
+        a, b = path[max(i - 1, 0)], path[min(i + 1, len(path) - 1)]
+        tangents.append((b - a).normalized())
+    ref = Vector((0, 0, 1)) if abs(tangents[0].z) < 0.9 else Vector((1, 0, 0))
+    u = tangents[0].cross(ref).normalized()
+    rings = []
+    for p, t in zip(path, tangents):
+        u = (u - t * u.dot(t)).normalized()
+        w = t.cross(u)
+        rings.append([g.v(p + (u * math.cos(a) + w * math.sin(a)) * radius, u * math.cos(a) + w * math.sin(a))
+                      for a in (i * 2 * math.pi / sides for i in range(sides))])
+    for r0, r1 in zip(rings, rings[1:]):
+        for i in range(sides):
+            g.quad(r0[i], r0[(i + 1) % sides], r1[(i + 1) % sides], r1[i], mat)
+    if caps:
+        for ring, t, p in ((rings[0], -tangents[0], path[0]), (rings[-1], tangents[-1], path[-1])):
+            cap = [g.v(g.matrix.inverted() @ g.p[i], t) for i in ring]
+            for i in range(1, sides - 1):
+                g.tri(cap[0], cap[i], cap[i + 1], mat)
+
+
+def bolt(g, at, axis, r=0.04, h=0.016, sides=6, mat='brass'):
+    """A domed screw head standing on a face (axis is the way it points)."""
+    lathe(g, mat, [(r, 0), (r * 0.72, h), (0, h)], sides, at, axis, smooth=70, phase=math.pi / 6)
+
+
+def hexhead(g, at, axis, r=0.03, h=0.014, mat='brass'):
+    """A cheaper screw head: tapered hexagonal sides and a flat top."""
+    sign = -1.0 if axis.startswith('-') else 1.0
+    lathe(g, mat, [(r, 0), (r * 0.76, h)], 6, at, axis, smooth=70)
+    k = 'xyz'.index(axis[-1])
+    normal = Vector((0, 0, 0))
+    normal[k] = sign
+    u, w = Vector((0, 0, 0)), Vector((0, 0, 0))
+    first, second = {0: (1, 2), 1: (0, 2), 2: (0, 1)}[k]
+    u[first], w[second] = 1, 1
+    top = Vector(at) + normal * h
+    ring = [g.v(top + (u * math.cos(a) + w * math.sin(a)) * r * 0.76, normal) for a in (i * math.pi / 3 for i in range(6))]
+    for i in range(1, 5):
+        g.tri(ring[0], ring[i], ring[i + 1], mat)
+
+
+def stud(g, at, axis, r=0.014, h=0.008, sides=6, mat='brass'):
+    """The smallest screw: a low pyramid."""
+    lathe(g, mat, [(r, 0), (0, h)], sides, at, axis, smooth=80)
+
+
+def quad(g, mat, a, b, c, d, normal):
+    """A single flat rectangle: slats, printed lines, screens."""
+    g.quad(g.v(a, normal), g.v(b, normal), g.v(c, normal), g.v(d, normal), mat)
+
+
+def decal(g, mat, centre, normal, up, w, h):
+    n, u = Vector(normal).normalized(), Vector(up).normalized()
+    r = u.cross(n).normalized()
+    c = Vector(centre)
+    quad(g, mat, c - r * w / 2 - u * h / 2, c + r * w / 2 - u * h / 2, c + r * w / 2 + u * h / 2,
+         c - r * w / 2 + u * h / 2, n)
+
+
+def raised(g, mat, outline, z, height, inset, axis='z'):
+    """A shallow raised panel with slanted sides: `outline` on the face at `z`, standing `height` proud of it."""
+    m = AXES[axis]
+    low = ccw(outline)
+    n = len(low)
+    high = []
+    for i, p in enumerate(low):
+        a, b = Vector(low[i - 1]), Vector(low[(i + 1) % n])
+        p = Vector(p)
+        e1, e2 = (p - a).normalized(), (b - p).normalized()
+        in1, in2 = Vector((-e1.y, e1.x)), Vector((-e2.y, e2.x))
+        c = in1.dot(in2)
+        offset = in1 * inset if abs(c) > 0.999 else (in1 + in2) * (inset / (1 + c))
+        high.append(tuple(p + offset))
+    top = z + height
+    up = Vector(m(0, 0, 1 if height > 0 else -1))
+    faces = {'top': (up, [[m(*p, top) for p in high]])}
+    for i in range(n):
+        j = (i + 1) % n
+        a, b = low[i], low[j]
+        out = Vector(m(b[1] - a[1], -(b[0] - a[0]), 0)).normalized()
+        faces[f's{i}'] = (out + up, [[m(*a, z), m(*b, z), m(*high[j], top), m(*high[i], top)]])
+    solid(g, mat, faces, bevel=0.0)
+
+
+# --------------------------------------------------------------------------------------------------------------- parts
+
+PARTS = []
+
+
+def part(name, at=(0, 0, 0), tilt=0.0, ground=None):
+    """
+    Register a part builder. `at`/`tilt` (about x, radians) become the node's transform and the builder draws relative
+    to it. `ground` adds a plane to the shading bake: 'floor' (y = 0), 'wall' (z = 0) or 'ceiling' (y = 0, above).
+    """
+    def register(fn):
+        PARTS.append((name, fn, Vector(at), tilt, ground))
+        return fn
+
+    return register
+
+
+# ---- door -------------------------------------------------------------------------------------------------------
+# A post is drawn as the left one: the doorway is on its +x side. The game turns it round for the right.
+
+# The shaft runs into the foot and top blocks, so its end vertices are not shaded where they cannot be seen.
+POST_Y0, POST_Y1 = 0.35, 3.25
+SLOT = (-0.088, -0.038, 0.78, 2.72)  # x0, x1, y0, y1 of the light slot in each face of a post
+SHAFT_Z, LIP_Z, SLOT_DEPTH = 0.27, 0.232, 0.04
+
+
+@part('door_post', ground='floor')
+def door_post(g):
+    # Foot block with its front and back top edges cut back.
+    prism(g, 'metal', [(-0.308, 0), (0.308, 0), (0.308, 0.34), (0.258, 0.42), (-0.258, 0.42), (-0.308, 0.34)],
+          'x', -0.15, 0.15, bevel=0.018, skip={'s0'})
+    # Stepped shaft: a proud outer band and a set-back lip beside the doorway.
+    x0, x1, y0, y1 = SLOT
+    y_low, y_high = POST_Y0, POST_Y1
+    faces = {}
+    for k, s in (('f', 1), ('b', -1)):
+        z, lip, floor = s * SHAFT_Z, s * LIP_Z, s * (SHAFT_Z - SLOT_DEPTH)
+        hole = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        faces[f'{k}face'] = ((0, 0, s), [[(-0.15, y_low, z), (0.045, y_low, z), (0.045, y_high, z), (-0.15, y_high, z)],
+                                        [(x, y, z) for x, y in hole]])
+        faces[f'{k}floor'] = ((0, 0, s), [[(x, y, floor) for x, y in hole]])
+        for i in range(4):
+            a, b = hole[i], hole[(i + 1) % 4]
+            mid = Vector(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0))
+            inward = Vector(((x0 + x1) / 2, (y0 + y1) / 2, 0)) - mid
+            inward = Vector((inward.x, 0, 0)) if a[0] == b[0] else Vector((0, inward.y, 0))
+            faces[f'{k}wall{i}'] = (inward, [[(a[0], a[1], z), (b[0], b[1], z), (b[0], b[1], floor), (a[0], a[1], floor)]])
+        faces[f'{k}step'] = ((1, 0, 0), [[(0.045, y_low, z), (0.045, y_low, lip), (0.045, y_high, lip), (0.045, y_high, z)]])
+        faces[f'{k}lip'] = ((0, 0, s), [[(0.045, y_low, lip), (0.15, y_low, lip), (0.15, y_high, lip), (0.045, y_high, lip)]])
+    faces['outer'] = ((-1, 0, 0), [[(-0.15, y_low, -SHAFT_Z), (-0.15, y_low, SHAFT_Z),
+                                    (-0.15, y_high, SHAFT_Z), (-0.15, y_high, -SHAFT_Z)]])
+    faces['inner'] = ((1, 0, 0), [[(0.15, y_low, -LIP_Z), (0.15, y_low, LIP_Z), (0.15, y_high, LIP_Z), (0.15, y_high, -LIP_Z)]])
+    solid(g, 'metal', faces, bevel=0.012, flat={f'{k}floor' for k in 'fb'})
+    # Top block with the big cut corner on the outside: the frame's silhouette.
+    prism(g, 'metal', [(-0.15, 3.2), (0.15, 3.2), (0.15, 3.5), (-0.03, 3.5), (-0.15, 3.38)], 'z', -0.308, 0.308, bevel=0.018)
+    for s, axis in ((1, 'z'), (-1, '-z')):
+        bolt(g, (-0.01, 3.35, s * 0.308), axis, r=0.048, h=0.017, sides=8)
+        bolt(g, (0.0, 0.19, s * 0.308), axis, r=0.048, h=0.017, sides=8)
+
+
+@part('door_post_state', ground='floor')
+def door_post_state(g):
+    x0, x1, y0, y1 = SLOT
+    for s in (1, -1):
+        z0, z1 = sorted((s * (SHAFT_Z - SLOT_DEPTH), s * (SHAFT_Z - 0.014)))
+        box(g, 'state', x0 + 0.008, x1 - 0.008, y0 + 0.01, y1 - 0.01, z0, z1, bevel=0, skip={'-z'} if s > 0 else {'+z'})
+
+
+HEADER_Z = 0.295
+BAR = octagon(0.43, 0.06, 0.045, 0, 3.352)
+
+
+@part('door_header')
+def door_header(g):
+    recessed(g, 'metal', rect(1.2, 0.15, 0, 3.35), BAR, 'z', -HEADER_Z, HEADER_Z, 0.045, bevel=0.018, back=True,
+             skip={'s1', 's3'})
+    # Cut corners of the doorway, in front of and behind the leaves.
+    for side in (-1, 1):
+        x = side * 1.2
+        for z0, z1 in ((0.19, 0.272), (-0.272, -0.19)):
+            prism(g, 'metal', [(x, 3.21), (x - side * 0.17, 3.21), (x, 3.04)], 'z', z0, z1, bevel=0.012,
+                  skip={'s0', 's2'})
+
+
+@part('door_header_state')
+def door_header_state(g):
+    bar = octagon(0.405, 0.038, 0.03, 0, 3.352)
+    prism(g, 'state', bar, 'z', HEADER_Z - 0.045, HEADER_Z - 0.014, bevel=0, skip={'cap0'})
+    prism(g, 'state', bar, 'z', -HEADER_Z + 0.014, -HEADER_Z + 0.045, bevel=0, skip={'cap1'})
+
+
+@part('door_leaf', ground='floor')
+def door_leaf(g):
+    # The meeting edge is +x. Both faces carry the same detail.
+    box(g, 'paint', -0.6, 0.568, 0, 3.2, -0.142, 0.142, bevel=0.012, skip={'-y', '+y', '-x'})
+    panel = [(-0.37, 0.22), (0.36, 0.22), (0.47, 0.33), (0.47, 2.87), (0.35, 2.99), (-0.36, 2.99), (-0.47, 2.88),
+             (-0.47, 1.22), (-0.41, 1.16), (-0.41, 0.74), (-0.47, 0.68), (-0.47, 0.32)]
+    for z, h in ((0.142, 0.022), (-0.142, -0.022)):
+        raised(g, 'paint', panel, z, h, 0.028)
+    box(g, 'metal', 0.566, 0.597, 0, 3.2, -0.158, 0.158, bevel=0.008, skip={'-y', '+y', '-x'})
+    for s in (1, -1):
+        z0, z1 = sorted((s * 0.142, s * 0.175))
+        prism(g, 'metal', [(z0 if s > 0 else z1, 1.28), (s * 0.175, 1.33), (s * 0.175, 1.87), (z0 if s > 0 else z1, 1.92)],
+              'x', -0.565, -0.505, bevel=0.01, skip={'s3'})
+
+
+# ---- plate ------------------------------------------------------------------------------------------------------
+
+PLATE_SEG = 28
+
+
+@part('plate_base', ground='floor')
+def plate_base(g):
+    lathe(g, 'metal', [(1.0, 0), (1.0, 0.05), (0.972, 0.079), (0.81, 0.079), (0.772, 0.056)], PLATE_SEG, smooth=50)
+    lathe(g, 'brass', [(0.772, 0.056), (0.752, 0.074), (0.722, 0.074), (0.703, 0.058)], PLATE_SEG, smooth=50)
+    lathe(g, 'metal', [(0.703, 0.058), (0.701, 0.012)], PLATE_SEG)
+    for k in range(6):
+        a = math.pi / 2 + k * math.pi / 3
+        bolt(g, (0.89 * math.cos(a), 0.079, 0.89 * math.sin(a)), 'y', r=0.052, h=0.019, sides=8)
+
+
+@part('plate_disc_state')
+def plate_disc_state(g):
+    lathe(g, 'state', [(0.702, 0.05), (0, 0.05)], PLATE_SEG)
+
+
+@part('plate_line_state')
+def plate_line_state(g):
+    lathe(g, 'state', [(0.638, 0.054), (0.612, 0.054)], PLATE_SEG)
+
+
+# ---- console ----------------------------------------------------------------------------------------------------
+
+HEAD_TILT = math.radians(32)
+HEAD_AT = Vector((0, 1.105, 0.012))
+HEAD = Matrix.Translation(HEAD_AT) @ Matrix.Rotation(HEAD_TILT, 4, 'X')
+# Where the lever, button and segments hang: on the dais in the lower half of the head's face.
+CONTROL_Z = 0.085
+CONTROL_AT = HEAD @ Vector((0, 0.024, CONTROL_Z))
+SCREEN = (0.282, -0.226, -0.092)  # half width, z0, z1 in the head's frame
+
+
+def pedestal_at(y):
+    """Half width and front z of the tapered pedestal at height y."""
+    k = (y - 0.14) / (0.93 - 0.14)
+    return 0.135 + (0.21 - 0.135) * k, 0.115 + (0.145 - 0.115) * k
+
+
+@part('console_body', ground='floor')
+def console_body(g):
+    prism(g, 'metal', octagon(0.3, 0.3, 0.045), 'y', 0, 0.075, bevel=0.018, skip={'cap0'})
+    for x in (-0.228, 0.228):
+        for z in (-0.228, 0.228):
+            bolt(g, (x, 0.075, z), 'y', r=0.036, h=0.017, sides=6)
+    prism(g, 'paint', octagon(0.19, 0.165, 0.035), 'y', 0.06, 0.15, bevel=0.016, skip={'cap0'})
+    start = g.mark()
+    low, high = pedestal_at(0.14), pedestal_at(0.93)
+    hexa(g, 'paint',
+         [(-low[0], 0.14, -0.11), (low[0], 0.14, -0.11), (low[0], 0.14, low[1]), (-low[0], 0.14, low[1])],
+         [(-high[0], 0.93, -0.13), (high[0], 0.93, -0.13), (high[0], 0.93, high[1]), (-high[0], 0.93, high[1])],
+         bevel=0.022, skip={'-y'})
+    g.cut(start, 'y', 0.26)
+    # Raised front panel following the taper, and the dark notch under the head.
+    outline = [(-0.06, 0.22), (0.06, 0.22), (0.095, 0.3), (0.145, 0.8), (-0.145, 0.8), (-0.095, 0.3)]
+    slope = (0.145 - 0.115) / (0.93 - 0.14)
+    lean = Matrix(((1, 0, 0, 0), (0, 1, 0, 0), (0, slope, 1, 0.115 - slope * 0.14), (0, 0, 0, 1)))
+    with g.frame(lean):
+        raised(g, 'paint', outline, 0.0, 0.016, 0.018)
+        raised(g, 'metal', [(-0.085, 0.825), (0.085, 0.825), (0.125, 0.9), (-0.125, 0.9)], 0.0, 0.006, 0.004)
+    # Three slits in each side.
+    for side in (-1, 1):
+        for z in (-0.05, -0.008, 0.034):
+            quad(g, 'metal', *[(side * (pedestal_at(y)[0] + 0.004), y, zz) for y, zz in
+                               ((0.46, z - 0.01), (0.46, z + 0.01), (0.69, z + 0.01), (0.69, z - 0.01))],
+                 (side, -0.1, 0))
+    box(g, 'metal', -0.165, 0.165, 0.9, 1.04, -0.11, 0.095, bevel=0.016, skip={'-y'})
+
+    with g.frame(HEAD):
+        prism(g, 'metal', octagon(0.355, 0.255, 0.07), 'y', -0.118, -0.082, bevel=0.012, skip={'cap1'})
+        prism(g, 'paint', octagon(0.375, 0.275, 0.082), 'y', -0.084, 0.0, bevel=0.022)
+        prism(g, 'metal', octagon(0.336, 0.244, 0.06), 'y', -0.002, 0.012, bevel=0.007, skip={'cap0'})
+        for x in (-0.3, 0.3):
+            for z in (-0.208, 0.208):
+                stud(g, (x, 0.012, z), 'y', r=0.022, h=0.011)
+        hw, z0, z1 = SCREEN
+        prism(g, 'metal', rect(hw + 0.018, (z1 - z0) / 2 + 0.014, 0, (z0 + z1) / 2), 'y', 0.012, 0.027, bevel=0,
+              holes=[rect(hw, (z1 - z0) / 2, 0, (z0 + z1) / 2)], skip={'cap0'})
+        # The sheet's figure-eight trace, so the screen reads as a display and not a lamp.
+        mid = (z0 + z1) / 2
+        wave = [(0.17 * math.sin(a), mid + 0.036 * math.sin(2 * a)) for a in (i * math.tau / 14 for i in range(15))]
+        for a, b in zip(wave, wave[1:]):
+            d = Vector((b[0] - a[0], b[1] - a[1])).normalized() * 0.0045
+            quad(g, 'metal', (a[0] - d.y, 0.0185, a[1] + d.x), (b[0] - d.y, 0.0185, b[1] + d.x),
+                 (b[0] + d.y, 0.0185, b[1] - d.x), (a[0] + d.y, 0.0185, a[1] - d.x), (0, 1, 0))
+        # A chamfered plate for the lever or button, with the lever's slot surround and four screws.
+        prism(g, 'metal', octagon(0.176, 0.163, 0.062, 0, CONTROL_Z), 'y', 0.012, 0.024, bevel=0.008, skip={'cap0'})
+        for x in (-0.14, 0.14):
+            for z in (-0.128, 0.128):
+                stud(g, (x, 0.024, CONTROL_Z + z), 'y', r=0.013, h=0.008)
+        prism(g, 'metal', octagon(0.078, 0.098, 0.022, 0, CONTROL_Z), 'y', 0.024, 0.035, bevel=0,
+              holes=[rect(0.056, 0.07, 0, CONTROL_Z)], skip={'cap0'})
+        # Brass knob on the left, a lit key and an orange one on the right.
+        lathe(g, 'brass', [(0.048, 0.012), (0.043, 0.022)], 10, (-0.253, 0, 0.082), smooth=30)
+        lathe(g, 'brass', [(0.034, 0.012), (0.034, 0.038), (0.026, 0.047), (0, 0.047)], 10, (-0.253, 0, 0.082))
+        for mat, z in (('emissive', 0.05), ('orange', 0.13)):
+            box(g, mat, 0.224, 0.284, 0.012, 0.032, z - 0.028, z + 0.028, bevel=0.007, skip={'-y'})
+        # Dark surround for the light on the back.
+        box(g, 'metal', -0.262, 0.262, -0.072, -0.012, -0.281, -0.268, bevel=0.005, skip={'+z'})
+
+
+@part('console_screen_state')
+def console_screen_state(g):
+    hw, z0, z1 = SCREEN
+    with g.frame(HEAD):
+        quad(g, 'state', (-hw, 0.017, z0), (hw, 0.017, z0), (hw, 0.017, z1), (-hw, 0.017, z1), (0, 1, 0))
+
+
+@part('console_back_state')
+def console_back_state(g):
+    with g.frame(HEAD):
+        box(g, 'state', -0.23, 0.23, -0.056, -0.028, -0.288, -0.28, bevel=0, skip={'+z'})
+
+
+@part('console_lever', at=CONTROL_AT, tilt=HEAD_TILT)
+def console_lever(g):
+    # Hinge at the origin, standing out of the face (+y); the game leans it up or down about x.
+    profile = [(-0.032, 0.0), (0.032, 0.0), (0.031, 0.078), (0.054, 0.128), (0.048, 0.172), (-0.027, 0.17),
+               (-0.04, 0.092)]
+    prism(g, 'orange', profile, 'x', -0.056, 0.056, bevel=0.012)
+    lathe(g, 'metal', [(0, -0.064), (0.028, -0.064), (0.028, 0.064), (0, 0.064)], 8, (0, 0.006, 0), 'x', smooth=30)
+
+
+@part('console_button_state', at=CONTROL_AT, tilt=HEAD_TILT)
+def console_button_state(g):
+    lathe(g, 'state', [(0.13, 0.008), (0.13, 0.022), (0.112, 0.038), (0, 0.045)], 24, smooth=60)
+
+
+@part('console_segment', at=CONTROL_AT, tilt=HEAD_TILT)
+def console_segment(g):
+    # One of ten, at twelve o'clock (-z, up the face); the game turns it about the head's normal.
+    a0, a1 = math.radians(-90 - 14), math.radians(-90 + 14)
+    ring = []
+    for r in (0.138, 0.168):
+        ring.append([(r * math.cos(a), r * math.sin(a)) for a in (a0, (a0 + a1) / 2, a1)])
+    outline = ring[1] + ring[0][::-1]
+    prism(g, 'state', outline, 'y', 0.0, 0.012, bevel=0, skip={'cap0', 's3', 's4'})
+
+
+# ---- laser ------------------------------------------------------------------------------------------------------
+
+LENS_Y = 0.30  # the height of room 6's low beam, so the beam leaves the middle of the lens
+
+
+@part('laser_post_low', ground='floor')
+def laser_post_low(g):
+    prism(g, 'metal', octagon(0.16, 0.16, 0.028), 'y', 0, 0.055, bevel=0.017, skip={'cap0'})
+    for x in (-0.113, 0.113):
+        for z in (-0.113, 0.113):
+            hexhead(g, (x, 0.055, z), 'y', r=0.031, h=0.015)
+    # One slim column from the foot to the cap, with a channel down the front.
+    column = [(-0.072, -0.064), (0.064, -0.064), (0.064, -0.042), (0.044, -0.028), (0.044, 0.028), (0.064, 0.042),
+              (0.064, 0.064), (-0.072, 0.064)]
+    prism(g, 'metal', column, 'y', 0.035, 0.575, bevel=0.009, skip={'cap0', 'cap1'})
+    # The lens head is wider than the column and sits at the height of the low beam, its edges cut back.
+    head = [(-0.09, 0.205), (0.064, 0.205), (0.09, 0.231), (0.09, 0.392), (0.056, 0.428), (-0.06, 0.428), (-0.09, 0.398)]
+    prism(g, 'metal', head, 'z', -0.094, 0.094, bevel=0.012, skip={'s0'})  # no underside: never seen
+    cap = [(-0.084, 0.558), (0.076, 0.558), (0.076, 0.592), (0.048, 0.62), (-0.056, 0.62), (-0.084, 0.592)]
+    prism(g, 'metal', cap, 'z', -0.076, 0.076, bevel=0.01, skip={'s0'})
+    lathe(g, 'brass', [(0.066, 0.09), (0.062, 0.108), (0.05, 0.112), (0.038, 0.098)], 12, (0, LENS_Y, 0), 'x', smooth=60)
+    lathe(g, 'metal', [(0.04, 0.096), (0, 0.096)], 12, (0, LENS_Y, 0), 'x')
+    for y in (-0.064, 0.068):
+        for z in (-0.069, 0.069):
+            stud(g, (0.09, LENS_Y + y, z), 'x', r=0.016, h=0.01)
+    # Louvres on both sides of the column: each slat leans out at the top and throws a shadow under it.
+    for side in (-1, 1):
+        for y in (0.098, 0.133, 0.168, 0.462, 0.497):
+            quad(g, 'metal', (-0.048, y - 0.012, side * 0.0645), (0.032, y - 0.012, side * 0.0645),
+                 (0.032, y + 0.008, side * 0.081), (-0.048, y + 0.008, side * 0.081), (0, -0.62, side * 0.78))
+
+
+@part('laser_lens_state', at=(0.096, LENS_Y, 0))
+def laser_lens_state(g):
+    lathe(g, 'state', [(0.039, 0), (0.028, 0.019), (0, 0.027)], 12, axis='x', smooth=70)
+
+
+@part('laser_post_tall', ground='floor')
+def laser_post_tall(g):
+    # The -x end of a sheet's frame: its recess faces the sheet (+x). The game turns it round for the other end.
+    prism(g, 'metal', octagon(0.1, 0.092, 0.018), 'y', 0, 0.24, bevel=0.015, skip={'cap0'})
+    prism(g, 'metal', octagon(0.1, 0.092, 0.018), 'y', 3.13, 3.35, bevel=0.015)
+    start = g.mark()
+    shaft = [(-0.082, -0.078), (0.085, -0.078), (0.085, -0.052), (0.035, -0.042), (0.035, 0.042), (0.085, 0.052),
+             (0.085, 0.078), (-0.082, 0.078)]
+    prism(g, 'metal', shaft, 'y', 0.24, 3.13, bevel=0.01, skip={'cap0', 'cap1'})
+    g.cut(start, 'y', 0.4)
+    g.cut(start, 'y', 2.97)
+    for s, axis in ((1, 'z'), (-1, '-z')):
+        bolt(g, (-0.01, 0.12, s * 0.092), axis, r=0.028, h=0.008)
+        bolt(g, (-0.01, 3.24, s * 0.092), axis, r=0.028, h=0.008)
+
+
+@part('laser_header')
+def laser_header(g):
+    # A metre long, stretched by the game. Its underside is a dark channel the grid starts from.
+    profile = [(-0.09, 3.19), (-0.056, 3.19), (-0.044, 3.242), (0.044, 3.242), (0.056, 3.19), (0.09, 3.19), (0.09, 3.35),
+               (-0.09, 3.35)]
+    prism(g, 'metal', profile, 'x', -0.5, 0.5, bevel=0.012, skip={'cap0', 'cap1'})
+
+
+# ---- energy node --------------------------------------------------------------------------------------------------
+
+ORB_AT = (0, 1.42, 0)  # the ring's foot sits just over the base's collar
+
+
+@part('node_base', ground='floor')
+def node_base(g):
+    lathe(g, 'metal', [(0.448, 0), (0.448, 0.082), (0.422, 0.11), (0.33, 0.11)], 18)
+    for k in range(6):
+        a = math.pi / 6 + k * math.pi / 3
+        stud(g, (0.39 * math.cos(a), 0.11, 0.39 * math.sin(a)), 'y', r=0.03, h=0.018)
+    # Off-white drum in panels, then the charcoal collar, a brass ring and the neck.
+    lathe(g, 'paint', [(0.35, 0.09), (0.35, 0.53)], 18)
+    for k in range(5):
+        a = math.pi / 2 + (k + 0.5) * 2 * math.pi / 5
+        out = (math.cos(a), 0, math.sin(a))
+        decal(g, 'metal', (0.3525 * out[0], 0.315, 0.3525 * out[2]), out, (0, 1, 0), 0.016, 0.385)
+    lathe(g, 'metal', [(0.374, 0.52), (0.374, 0.61), (0.352, 0.634), (0.25, 0.634)], 18)
+    lathe(g, 'brass', [(0.256, 0.634), (0.256, 0.668), (0.234, 0.69), (0.14, 0.69)], 16)
+    lathe(g, 'metal', [(0.15, 0.69), (0.115, 0.735), (0.115, 0.9), (0, 0.9)], 10, smooth=40)
+
+
+@part('node_ring', at=ORB_AT)
+def node_ring(g):
+    band = [(0.392, -0.022), (0.408, -0.038), (0.454, -0.038), (0.47, -0.022), (0.47, 0.022), (0.454, 0.038),
+            (0.408, 0.038), (0.392, 0.022)]
+    for a0, a1 in ((90, 256), (-76, 66)):
+        arc(g, 'brass', band, a0, a1, 10)
+        # The dark measuring band inside (its outer side is hidden in the brass), with its ticks.
+        inner = [(0.394, -0.024), (0.352, -0.024), (0.352, 0.024), (0.394, 0.024)]
+        for p, q, normal in ((inner[0], inner[1], (0, -1)), (inner[1], inner[2], (-1, 0)), (inner[2], inner[3], (0, 1))):
+            angles = [math.radians(a0 + 1.5 + (a1 - a0 - 3) * i / 7) for i in range(8)]
+            for t0, t1 in zip(angles, angles[1:]):
+                corners = []
+                for (r, z), a in ((p, t0), (p, t1), (q, t1), (q, t0)):
+                    radial = (math.cos(a) * normal[0], math.sin(a) * normal[0], normal[1])
+                    corners.append(g.v((r * math.cos(a), r * math.sin(a), z), radial))
+                g.quad(*corners, 'metal')
+        for k in range(4):
+            a = math.radians(a0 + (a1 - a0) * (k + 0.5) / 4)
+            out = Vector((math.cos(a), math.sin(a), 0))
+            for s in (1, -1):
+                decal(g, 'brass', out * 0.373 + Vector((0, 0, s * 0.0255)), (0, 0, s), out, 0.013, 0.03)
+    # Side hinges: a charcoal knuckle and a brass barrel holding the orb's axle.
+    for axis in ('x', '-x'):
+        lathe(g, 'metal', [(0.022, 0.29), (0.022, 0.362), (0.078, 0.362), (0.078, 0.408)], 8, axis=axis, smooth=30)
+        lathe(g, 'brass', [(0.076, 0.406), (0.076, 0.486), (0.056, 0.503), (0, 0.503)], 8, axis=axis)
+    # Stem from the base up to the orb, with the brass cup it sits in.
+    lathe(g, 'metal', [(0.088, -0.53), (0.088, -0.355)], 10)
+    lathe(g, 'brass', [(0.092, -0.362), (0.114, -0.346), (0.114, -0.312), (0.064, -0.288)], 12, smooth=60)
+
+
+@part('node_orb', at=ORB_AT)
+def node_orb(g):
+    profile = [(0.3 * math.cos(a), 0.3 * math.sin(a)) for a in (math.radians(-90 + i * 180 / 10) for i in range(11))]
+    profile[0], profile[-1] = (0, -0.3), (0, 0.3)
+    lathe(g, 'steel', profile, 18, smooth=80)
+
+
+# ---- furnace and platform -----------------------------------------------------------------------------------------
+
+
+@part('furnace_base', ground='floor')
+def furnace_base(g):
+    # Charcoal square for a 2.4 m field: a raised outer frame, a channel the state ring glows in, an inner curb.
+    prism(g, 'metal', octagon(1.35, 1.35, 0.09), 'y', 0, 0.079, bevel=0.018, holes=[rect(1.215, 1.215)], skip={'cap0'})
+    prism(g, 'metal', rect(1.22, 1.22), 'y', 0, 0.052, bevel=0, holes=[rect(1.02, 1.02)],
+          skip={'cap0', 's0', 's1', 's2', 's3', 'h0_0', 'h0_1', 'h0_2', 'h0_3'})
+    prism(g, 'metal', rect(1.025, 1.025), 'y', 0, 0.075, bevel=0.013, holes=[rect(0.94, 0.94)], skip={'cap0'})
+    for x in (-1.272, 1.272):
+        for z in (-1.272, 1.272):
+            bolt(g, (x, 0.079, z), 'y', r=0.047, h=0.019, sides=8)
+
+
+@part('furnace_grate', ground='floor')
+def furnace_grate(g):
+    quad(g, 'metal', (-0.945, 0.008, -0.945), (0.945, 0.008, -0.945), (0.945, 0.008, 0.945), (-0.945, 0.008, 0.945), (0, 1, 0))
+    for i in range(7):
+        z = -0.78 + i * 0.26
+        box(g, 'metal', -0.945, 0.945, 0.008, 0.052, z - 0.036, z + 0.036, bevel=0.011, skip={'-y', '-x', '+x'})
+    for x in (-0.47, 0.47):
+        box(g, 'steel', x - 0.028, x + 0.028, 0.04, 0.062, -0.945, 0.945, bevel=0.008, skip={'-y', '-z', '+z'})
+
+
+@part('platform_deck')
+def platform_deck(g):
+    # Origin at the middle of the walking surface.
+    prism(g, 'metal', octagon(1.5, 1.5, 0.11), 'y', -0.4, -0.045, bevel=0.035)
+    prism(g, 'metal', octagon(1.5, 1.5, 0.11), 'y', -0.047, -0.008, bevel=0.012, holes=[rect(1.375, 1.375)], skip={'cap0'})
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            plate = [(0.014, 0.014), (1.372, 0.014), (1.372, 1.372), (0.014, 1.372)]
+            prism(g, 'paint', [(sx * x, sz * z) for x, z in plate], 'y', -0.046, 0.0, bevel=0.013, skip={'cap0'})
+            bolt(g, (sx * 1.425, -0.008, sz * 1.425), 'y', r=0.033, h=0.008, sides=8)
+
+
+# ---- wall trim ----------------------------------------------------------------------------------------------------
+# Flat brass details, origin at the middle of the face that goes against the wall.
+
+
+@part('trim_roundel', ground='wall')
+def trim_roundel(g):
+    lathe(g, 'brass', [(0.225, 0), (0.222, 0.02), (0.21, 0.03), (0.182, 0.03), (0.172, 0.012)], 18, axis='z', smooth=60)
+    lathe(g, 'brass', [(0.104, 0), (0.1, 0.024), (0.066, 0.03), (0.058, 0.012)], 12, axis='z', smooth=60)
+    lathe(g, 'brass', [(0.047, 0), (0.044, 0.036), (0.03, 0.046), (0, 0.046)], 10, axis='z', smooth=60)
+    for k in range(4):
+        a = k * math.pi / 2
+        u = Vector((math.cos(a), math.sin(a), 0))
+        decal(g, 'metal', u * 0.138 + Vector((0, 0, 0.012)), (0, 0, 1), u, 0.018, 0.082)
+        stud(g, u * 0.197 + Vector((0, 0, 0.03)), 'z', r=0.017, h=0.01)
+
+
+@part('trim_stud', ground='wall')
+def trim_stud(g):
+    box(g, 'brass', -0.04, 0.04, -0.04, 0.04, 0, 0.018, bevel=0.01, skip={'-z'})
+    bolt(g, (0, 0, 0.018), 'z', r=0.022, h=0.012, sides=8)
+
+
+@part('trim_bracket', ground='wall')
+def trim_bracket(g):
+    plate = [(-0.06, -0.06), (0.06, -0.06), (0.06, 0.028), (0.028, 0.06), (-0.028, 0.06), (-0.06, 0.028)]
+    prism(g, 'brass', plate, 'z', 0, 0.018, bevel=0.01, skip={'cap0'})
+    for x in (-0.028, 0.028):
+        bolt(g, (x, -0.02, 0.018), 'z', r=0.018, h=0.01, sides=8)
+
+
+# ---- props: wall ----------------------------------------------------------------------------------------------------
+# Back at z = 0, reaching toward +z no further than KIT_CATALOG's depth.
+
+
+@part('decor_pipe', ground='wall')
+def decor_pipe(g):
+    at = (0, 0.45, 0.079)
+
+    def turned(mat, profile, seg=10, smooth=40):
+        lathe(g, mat, profile, seg, at, 'x', smooth=smooth, phase=math.pi / 10)
+
+    turned('paint', [(0.062, -0.14), (0.062, 0.14)])
+    for s in (-1, 1):
+        def along(points):
+            pts = [(r, s * x) for r, x in points]
+            return pts if s > 0 else pts[::-1]
+
+        turned('brass', along([(0.067, 0.135), (0.067, 0.192)]))
+        turned('metal', along([(0.052, 0.188), (0.052, 0.232), (0.079, 0.232), (0.079, 0.306), (0.05, 0.306)]),
+               smooth=20)
+        turned('steel', along([(0.05, 0.302), (0.05, 0.362), (0.036, 0.362)]), smooth=20)
+        turned('metal', along([(0.037, 0.35), (0, 0.35)]))
+        for a in (-52, 0, 52):
+            r = math.radians(a)
+            stud(g, (s * 0.306, 0.45 + 0.065 * math.sin(r), 0.079 + 0.065 * math.cos(r)), 'x' if s > 0 else '-x',
+                 r=0.015, h=0.013)
+        box(g, 'metal', s * 0.21 - 0.02, s * 0.21 + 0.02, 0.41, 0.49, 0, 0.05, bevel=0, skip={'-z'})
+    # The seams between the jacket's panels.
+    for a in (34, -34):
+        r = math.radians(a)
+        out = (0, math.sin(r), math.cos(r))
+        decal(g, 'metal', (0, 0.45 + 0.0612 * out[1], 0.079 + 0.0612 * out[2]), out, (1, 0, 0), 0.009, 0.262)
+
+
+@part('decor_elbow', ground='wall')
+def decor_elbow(g):
+    y, x, z = 0.40, -0.23, 0.195
+    bend = 0.11
+    path = [(x, y, 0.02), (x, y, z - bend)]
+    path += [(x + bend - bend * math.cos(a), y, z - bend + bend * math.sin(a))
+             for a in (math.radians(i * 22.5) for i in range(1, 5))]
+    path += [(0.245, y, z)]
+    tube(g, 'steel', path, 0.052, 8, caps=False)
+    lathe(g, 'metal', [(0.09, 0), (0.09, 0.02), (0.076, 0.032), (0.05, 0.032)], 8, (x, y, 0), 'z', smooth=50)
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        stud(g, (x + 0.07 * math.cos(a), y + 0.07 * math.sin(a), 0.031), 'z', r=0.013, h=0.01)
+    lathe(g, 'paint', [(0.068, -0.03), (0.068, 0.15)], 8, (0, y, z), 'x')
+    for bx in (-0.066, 0.168):
+        lathe(g, 'brass', [(0.052, bx - 0.022), (0.074, bx - 0.016), (0.074, bx + 0.022), (0.052, bx + 0.022)], 8,
+              (0, y, z), 'x', smooth=20)
+    lathe(g, 'metal', [(0.05, 0.235), (0.076, 0.246), (0.076, 0.292), (0.058, 0.308), (0, 0.308)], 8, (0, y, z), 'x',
+          smooth=45)
+
+
+@part('decor_cable', ground='wall')
+def decor_cable(g):
+    for side in (-1, 1):
+        x = side * 0.445
+        box(g, 'paint', x - 0.05, x + 0.05, 0.46, 0.64, 0, 0.075, bevel=0.016, skip={'-z'})
+        stud(g, (x, 0.615, 0.075), 'z', r=0.018, h=0.01)
+        box(g, 'metal', x - 0.053, x + 0.053, 0.49, 0.585, 0.02, 0.082, bevel=0, skip={'-z'})
+    for mat, y, sag, z, r in (('metal', 0.565, 0.24, 0.055, 0.018), ('orange', 0.535, 0.15, 0.072, 0.012),
+                              ('metal', 0.505, 0.11, 0.035, 0.015)):
+        path = [(-0.4 + 0.8 * i / 7, y - sag * (1 - (2 * i / 7 - 1) ** 2), z) for i in range(8)]
+        tube(g, mat, path, r, 6, caps=False)
+
+
+@part('decor_rack', ground='wall')
+def decor_rack(g):
+    xs, zs = 0.325, (0.026, 0.214)
+    for x in (-xs, xs):
+        for z in zs:
+            front = 0.017 if z > 0.1 else 0.022
+            box(g, 'metal', x - 0.022, x + 0.022, 0.03, 1.84, z - 0.022, z + front, bevel=0.009, skip={'-y', '+y'})
+            box(g, 'brass', x - 0.025, x + 0.025, 0.0, 0.036, z - 0.025, z + 0.025, bevel=0, skip={'-y'})
+    # Chunky top and bottom rails make the frame; the back pair stays square-edged.
+    for y0, y1 in ((1.812, 1.88), (0.058, 0.118)):
+        for z, bevel in zip(zs, (0, 0.014)):
+            box(g, 'metal', -0.35, 0.35, y0, y1, z - 0.026 if z < 0.1 else z - 0.024, z + 0.026 if z < 0.1 else z + 0.02,
+                bevel=bevel, skip={'-z'} if z < 0.1 else ())
+        for x in (-xs, xs):
+            box(g, 'metal', x - 0.022, x + 0.022, y0 + 0.008, y1 - 0.006, 0.04, 0.2, bevel=0, skip={'-z', '+z'})
+    for x in (-0.318, 0.318):
+        for y in (0.088, 1.84):
+            prism(g, 'metal', octagon(0.04, 0.04, 0.014, x, y), 'z', 0.188, 0.2365, bevel=0, skip={'cap0'})
+            stud(g, (x, y, 0.2365), 'z', r=0.019, h=0.0035)
+    face = 0.214
+    for i in range(5):
+        y0 = 0.14 + i * 0.335
+        y1 = y0 + 0.292
+        mid = (y0 + y1) / 2
+        box(g, 'steel', -0.287, 0.287, y0, y1, 0.04, face, bevel=0.012, skip={'-z'})
+        box(g, 'metal', -0.305, 0.305, y0 - 0.026, y0 - 0.004, 0.19, 0.225, bevel=0, skip={'-z', '-x', '+x'})
+        for sx in (-0.262, 0.262):
+            for sy in (y0 + 0.028, y1 - 0.028):
+                stud(g, (sx, sy, face), 'z', r=0.011, h=0.006)
+        for side in (-1, 1):
+            for k in range(3):
+                decal(g, 'metal', (side * 0.2885, mid - 0.06 + k * 0.06, 0.12), (side, 0, 0), (0, 1, 0), 0.1, 0.022)
+        if i in (0, 4):
+            for k in range(4):
+                decal(g, 'metal', (-0.12, mid - 0.072 + k * 0.048, face + 0.001), (0, 0, 1), (0, 1, 0), 0.22, 0.022)
+            for dy in (-0.035, 0.035):
+                decal(g, 'metal', (0.135, mid + dy, face + 0.001), (0, 0, 1), (0, 1, 0), 0.16, 0.048)
+                decal(g, 'emissive', (0.135, mid + dy, face + 0.002), (0, 0, 1), (0, 1, 0), 0.14, 0.028)
+        elif i == 3:
+            for k in range(4):
+                decal(g, 'metal', (-0.14, mid - 0.066 + k * 0.044, face + 0.001), (0, 0, 1), (0, 1, 0), 0.2, 0.02)
+            lathe(g, 'brass', [(0.078, 0), (0.07, 0.012)], 10, (0.12, mid, face), 'z', smooth=30)
+            lathe(g, 'brass', [(0.046, 0), (0.042, 0.032), (0, 0.034)], 10, (0.12, mid, face), 'z', smooth=40)
+        elif i == 2:
+            for k in range(4):
+                decal(g, 'metal', (-0.2 + k * 0.04, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.02, 0.15)
+            decal(g, 'emissive', (0.01, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.085, 0.03)
+            for x in (0.11, 0.195):
+                hexhead(g, (x, mid, face), 'z', r=0.035, h=0.018)
+        else:
+            for x in (-0.12, 0.12):
+                lathe(g, 'brass', [(0.088, 0), (0.08, 0.014)], 10, (x, mid, face), 'z', smooth=30)
+                lathe(g, 'brass', [(0.046, 0), (0.04, 0.024), (0, 0.026)], 10, (x, mid, face), 'z', smooth=40)
+
+
+@part('decor_console', ground='wall')
+def decor_console(g):
+    # The sheet's switch cabinet with a screen where its lever would be.
+    cy = 0.74
+    prism(g, 'metal', octagon(0.275, 0.39, 0.085, 0, cy), 'z', 0, 0.07, bevel=0.012, skip={'cap0'})
+    inner = octagon(0.17, 0.285, 0.055, 0, cy)
+    recessed(g, 'paint', octagon(0.262, 0.376, 0.085, 0, cy), inner, 'z', 0.06, 0.135, 0.038, bevel=0.017, skip={'cap0'})
+    prism(g, 'metal', octagon(0.152, 0.268, 0.047, 0, cy), 'z', 0.095, 0.112, bevel=0.007, skip={'cap0'})
+    prism(g, 'metal', rect(0.13, 0.15, 0, cy - 0.015), 'z', 0.11, 0.126, bevel=0.006, holes=[rect(0.112, 0.132, 0, cy - 0.015)],
+          skip={'cap0'})
+    decal(g, 'emissive', (0, cy - 0.015, 0.116), (0, 0, 1), (0, 1, 0), 0.226, 0.266)
+    for k, w in enumerate((0.15, 0.1, 0.17, 0.07)):
+        decal(g, 'metal', (-0.09 + w / 2, cy + 0.07 - k * 0.045, 0.117), (0, 0, 1), (0, 1, 0), w, 0.012)
+    decal(g, 'emissive', (0, cy + 0.2, 0.114), (0, 0, 1), (0, 1, 0), 0.11, 0.028)
+    for k in range(3):
+        decal(g, 'steel', (0, cy - 0.205 - k * 0.022, 0.113), (0, 0, 1), (0, 1, 0), 0.16, 0.009)
+    for x in (-0.2, 0.2):
+        for y in (cy - 0.31, cy + 0.31):
+            bolt(g, (x, y, 0.135), 'z', r=0.029, h=0.013)
+    for side in (-1, 1):
+        for k in range(4):
+            decal(g, 'metal', (side * 0.264, cy - 0.09 + k * 0.06, 0.092), (side, 0, 0), (0, 1, 0), 0.04, 0.032)
+
+
+@part('decor_vent', ground='wall')
+def decor_vent(g):
+    cy = 0.55
+    prism(g, 'metal', octagon(0.4, 0.385, 0.09, 0, cy), 'z', 0, 0.024, bevel=0.008, skip={'cap0'})
+    prism(g, 'paint', octagon(0.375, 0.36, 0.085, 0, cy), 'z', 0.022, 0.062, bevel=0.015, holes=[ngon(0.262, 14, 0, cy)],
+          skip={'cap0'})
+    for x in (-0.29, 0.29):
+        for y in (cy - 0.275, cy + 0.275):
+            bolt(g, (x, y, 0.062), 'z', r=0.025, h=0.011)
+    for dy in (-0.1, 0.1):
+        box(g, 'metal', -0.265, 0.265, cy + dy - 0.012, cy + dy + 0.012, 0.062, 0.074, bevel=0.006, skip={'-z'})
+
+
+@part('decor_vent_fan', at=(0, 0.55, 0.04))
+def decor_vent_fan(g):
+    lathe(g, 'brass', [(0.058, -0.008), (0.05, 0.008), (0, 0.012)], 10, axis='z', smooth=60)
+    for k in range(5):
+        a = k * 2 * math.pi / 5
+        rot = Matrix.Rotation(a, 4, 'Z')
+        pts = [rot @ Vector(p) for p in ((0.045, -0.02, -0.006), (0.23, -0.04, -0.008), (0.215, 0.075, 0.006),
+                                          (0.045, 0.025, 0.004))]
+        n = (pts[1] - pts[0]).cross(pts[3] - pts[0]).normalized()
+        quad(g, 'steel', *pts, n)
+
+
+@part('decor_conduit', ground='wall')
+def decor_conduit(g):
+    box(g, 'metal', -0.59, 0.59, 0.485, 0.575, 0, 0.06, bevel=0.018, skip={'-z'})
+    for x in (-0.53, 0.53):
+        box(g, 'brass', x - 0.028, x + 0.028, 0.47, 0.59, 0, 0.07, bevel=0.009, skip={'-z'})
+    recessed(g, 'paint', octagon(0.22, 0.145, 0.045, 0, 0.485), rect(0.15, 0.07, 0, 0.485), 'z', 0, 0.1, 0.018,
+             bevel=0.014, skip={'cap0'})
+    decal(g, 'metal', (0, 0.485, 0.0835), (0, 0, 1), (0, 1, 0), 0.29, 0.13)
+    decal(g, 'emissive', (-0.03, 0.51, 0.085), (0, 0, 1), (0, 1, 0), 0.18, 0.024)
+    for k in range(3):
+        decal(g, 'emissive', (-0.1 + k * 0.05, 0.455, 0.085), (0, 0, 1), (0, 1, 0), 0.024, 0.024)
+    for x in (-0.19, 0.19):
+        for y in (0.385, 0.585):
+            stud(g, (x, y, 0.1), 'z', r=0.014, h=0.009)
+    for side in (-1, 1):
+        x = side * 0.36
+        box(g, 'steel', x - 0.07, x + 0.07, 0.34, 0.41, 0, 0.05, bevel=0.012, skip={'-z'})
+        tube(g, 'metal', [(x, 0.41, 0.025), (x, 0.49, 0.025)], 0.016, 6, caps=False)
+
+
+@part('decor_placard', ground='wall')
+def decor_placard(g):
+    prism(g, 'metal', octagon(0.224, 0.14, 0.035, 0, 0.69), 'z', 0, 0.014, bevel=0.006, skip={'cap0'})
+    prism(g, 'paint', octagon(0.204, 0.122, 0.026, 0, 0.69), 'z', 0.012, 0.022, bevel=0.005, skip={'cap0'})
+    decal(g, 'emissive', (-0.02, 0.773, 0.0232), (0, 0, 1), (0, 1, 0), 0.3, 0.036)
+    for k, w in enumerate((0.33, 0.24, 0.3, 0.18)):
+        decal(g, 'metal', (-0.17 + w / 2, 0.717 - k * 0.04, 0.0232), (0, 0, 1), (0, 1, 0), w, 0.014)
+    for x in (-0.178, 0.178):
+        stud(g, (x, 0.79, 0.022), 'z', r=0.011, h=0.007)
+
+
+# ---- props: floor ---------------------------------------------------------------------------------------------------
+
+
+@part('decor_crate', ground='floor')
+def decor_crate(g):
+    zc = 0.275
+    hx, hz = 0.308, 0.228
+    box(g, 'paint', -hx, hx, 0.052, 0.292, zc - hz, zc + hz, bevel=0.012, skip={'+y'})
+    box(g, 'metal', -hx + 0.008, hx - 0.008, 0.29, 0.316, zc - hz + 0.008, zc + hz - 0.008, bevel=0, skip={'-y', '+y'})
+    box(g, 'paint', -hx, hx, 0.314, 0.44, zc - hz, zc + hz, bevel=0.034, skip={'-y'})
+    raised(g, 'paint', [(-0.215, zc - 0.135), (0.215, zc - 0.135), (0.215, zc + 0.07), (0.16, zc + 0.13),
+                        (-0.16, zc + 0.13), (-0.215, zc + 0.07)], 0.44, 0.012, 0.018, axis='y')
+    raised(g, 'paint', [(-0.11, 0.09), (0.11, 0.09), (0.175, 0.155), (0.175, 0.235), (-0.175, 0.235), (-0.175, 0.155)],
+           zc + hz, 0.013, 0.016)
+    # Charcoal corners: caps on the lid and feet underneath, joined by an edge strip.
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            def block(y0, y1, size):
+                # The outer vertical edge is cut away; only the top is rounded over.
+                cut = 0.035
+                corners = [(0.33 - size, 0.25 - size), (0.33, 0.25 - size), (0.33, 0.25 - cut), (0.33 - cut, 0.25),
+                           (0.33 - size, 0.25)]
+                # Both ends skip the underside: it sits on the floor, or too low to be seen from standing height.
+                prism(g, 'metal', [(sx * x, zc + sz * z) for x, z in corners], 'y', y0, y1, bevel=0.016,
+                      skip={'cap0'})
+
+            block(0.355, 0.458, 0.105)
+            block(0.0, 0.108, 0.102)
+            box(g, 'metal', *sorted((sx * 0.27, sx * 0.315)), 0.08, 0.38, *sorted((zc + sz * 0.19, zc + sz * 0.235)),
+                bevel=0, skip={'-y', '+y', '-x' if sx > 0 else '+x', '-z' if sz > 0 else '+z'})
+            if sz > 0:
+                for y in (0.405, 0.054):
+                    stud(g, (sx * 0.262, y, zc + 0.25), 'z', r=0.019, h=0.009)
+    for x in (-0.14, 0.14):
+        box(g, 'brass', x - 0.032, x + 0.032, 0.308, 0.368, zc + hz - 0.004, zc + hz + 0.026, bevel=0.01, skip={'-z'})
+        box(g, 'brass', x - 0.026, x + 0.026, 0.238, 0.304, zc + hz - 0.004, zc + hz + 0.02, bevel=0, skip={'-z'})
+    for sx in (-1, 1):
+        prism(g, 'brass', octagon(0.115, 0.066, 0.022, zc, 0.212), 'x', sx * hx, sx * (hx + 0.022), bevel=0,
+              holes=[rect(0.08, 0.035, zc, 0.212)], skip={'cap0' if sx > 0 else 'cap1'})
+        decal(g, 'metal', (sx * (hx + 0.002), 0.212, zc), (sx, 0, 0), (0, 1, 0), 0.166, 0.076)
+        x0, x1 = sorted((sx * hx, sx * (hx + 0.018)))
+        box(g, 'steel', x0, x1, 0.198, 0.226, zc - 0.075, zc + 0.075, bevel=0, skip={'-z', '+z', '-x' if sx > 0 else '+x'})
+
+
+@part('decor_canister', ground='floor')
+def decor_canister(g):
+    at = (0, 0, 0.18)
+
+    def turned(mat, profile, smooth=50, seg=12):
+        lathe(g, mat, profile, seg, at, smooth=smooth)
+
+    turned('metal', [(0.174, 0), (0.174, 0.082), (0.145, 0.106)])
+    turned('paint', [(0.15, 0.085), (0.15, 0.67), (0.12, 0.745), (0.06, 0.766)])
+    for y in (0.17, 0.6):
+        turned('brass', [(0.148, y), (0.162, y + 0.027), (0.148, y + 0.054)], smooth=80)
+    turned('metal', [(0.064, 0.762), (0.064, 0.822), (0.04, 0.822)], smooth=20, seg=10)
+    turned('brass', [(0.052, 0.818), (0.056, 0.872), (0.038, 0.9), (0, 0.9)], seg=10)
+    box(g, 'metal', -0.042, 0.042, 0.27, 0.55, 0.305, 0.34, bevel=0, skip={'-z'})
+    decal(g, 'emissive', (0, 0.41, 0.341), (0, 0, 1), (0, 1, 0), 0.036, 0.23)
+
+
+@part('decor_pillar', ground='floor')
+def decor_pillar(g):
+    zc = 0.12
+    prism(g, 'metal', octagon(0.138, 0.112, 0.028, 0, zc), 'y', 0, 0.2, bevel=0.018, skip={'cap0'})
+    # The shaft runs into the base and the capital, so its hidden ends do not shade the whole length.
+    prism(g, 'paint', octagon(0.1, 0.082, 0.032, 0, zc), 'y', 0.15, 1.9, bevel=0, skip={'cap0', 'cap1'})
+    for y in (0.34, 1.7):
+        prism(g, 'brass', octagon(0.108, 0.09, 0.034, 0, zc), 'y', y, y + 0.045, bevel=0)
+    prism(g, 'metal', octagon(0.13, 0.106, 0.028, 0, zc), 'y', 1.86, 2.07, bevel=0.018)
+    box(g, 'metal', -0.03, 0.03, 0.52, 1.52, zc + 0.076, zc + 0.094, bevel=0.008, skip={'-z'})
+    decal(g, 'emissive', (0, 1.02, zc + 0.0952), (0, 0, 1), (0, 1, 0), 0.022, 0.94)
+    for x in (-0.07, 0.07):
+        bolt(g, (x, 0.1, zc + 0.112), 'z', r=0.018, h=0.008)
+    bolt(g, (0, 1.965, zc + 0.106), 'z', r=0.022, h=0.01)
+
+
+# ---- props: ceiling ---------------------------------------------------------------------------------------------------
+# Hang from y = 0 and reach toward +z from the origin.
+
+
+@part('decor_duct', ground='ceiling')
+def decor_duct(g):
+    prism(g, 'paint', [(0.055, -0.19), (0.395, -0.19), (0.415, -0.15), (0.415, -0.02), (0.035, -0.02), (0.035, -0.15)],
+          'x', -0.77, 0.77, bevel=0.012, skip={'cap0', 'cap1', 's3'})
+    for x in (-0.765, -0.25, 0.25, 0.765):
+        prism(g, 'metal', [(0.042, -0.21), (0.408, -0.21), (0.432, -0.165), (0.432, 0), (0.018, 0), (0.018, -0.165)],
+              'x', x - 0.035, x + 0.035, bevel=0.009, skip={'s3'})
+        for z in (0.1, 0.35):
+            stud(g, (x, -0.21, z), '-y', r=0.014, h=0.004)
+    for x in (-0.51, 0.0, 0.51):
+        decal(g, 'metal', (x, -0.1915, 0.225), (0, -1, 0), (0, 0, 1), 0.3, 0.012)
+
+
+@part('decor_truss', ground='ceiling')
+def decor_truss(g):
+    for z0, z1 in ((0.004, 0.034), (0.086, 0.116)):
+        box(g, 'metal', -0.66, 0.66, -0.048, -0.012, z0, z1, bevel=0.009, skip={'+y'} if False else ())
+    n = 6
+    for i in range(n):
+        x0, x1 = -0.62 + i * 1.24 / n, -0.62 + (i + 1) * 1.24 / n
+        za, zb = (0.03, 0.09) if i % 2 == 0 else (0.09, 0.03)
+        a, b = Vector((x0, -0.034, za)), Vector((x1, -0.034, zb))
+        side = (b - a).cross(Vector((0, 1, 0))).normalized() * 0.01
+        quad(g, 'paint', a - side, b - side, b + side, a + side, (0, -1, 0))
+    for x in (-0.678, 0.678):
+        box(g, 'brass', x - 0.022, x + 0.022, -0.055, 0.0, 0.0, 0.12, bevel=0.009, skip={'+y'})
+    decal(g, 'emissive', (0, -0.0485, 0.019), (0, -1, 0), (0, 0, 1), 0.9, 0.012)
+
+
+@part('decor_ceiling_vent', ground='ceiling')
+def decor_ceiling_vent(g):
+    zc = 0.45
+    prism(g, 'steel', octagon(0.45, 0.45, 0.035, 0, zc), 'y', -0.032, 0, bevel=0.012, holes=[rect(0.375, 0.375, 0, zc)],
+          skip={'cap1'})
+    quad(g, 'metal', (-0.38, -0.003, zc - 0.38), (0.38, -0.003, zc - 0.38), (0.38, -0.003, zc + 0.38),
+         (-0.38, -0.003, zc + 0.38), (0, -1, 0))
+    for i in range(7):
+        z = zc - 0.3 + i * 0.1
+        with g.frame(Matrix.Translation((0, -0.016, z)) @ Matrix.Rotation(math.radians(24), 4, 'X')):
+            box(g, 'steel', -0.376, 0.376, -0.006, 0.004, -0.03, 0.03, bevel=0.003, skip={'+y', '-x', '+x'})
+    for x in (-0.412, 0.412):
+        for z in (zc - 0.412, zc + 0.412):
+            stud(g, (x, -0.032, z), '-y', r=0.018, h=0.008)
+
+
+# -------------------------------------------------------------------------------------------------------------- shading
+
+
+def hemisphere(count, seed=7):
+    """Fixed cosine-weighted directions about +z, so the bake is the same every time."""
+    rng = random.Random(seed)
+    out = []
+    for i in range(count):
+        u = (i + rng.random()) / count
+        a = i * 2.399963 + rng.random() * 0.3
+        r = math.sqrt(u)
+        out.append(Vector((r * math.cos(a), r * math.sin(a), math.sqrt(max(0.0, 1 - u)))))
+    return out
+
+
+def bake(g, ground):
+    """Occlusion per vertex against the part itself (and the surface it stands or hangs on)."""
+    points = list(g.p)
+    tris = [t[:3] for t in g.t]
+    if ground:
+        s = 4.0
+        base = len(points)
+        if ground == 'floor':
+            points += [V(-s, -0.002, -s), V(-s, -0.002, s), V(s, -0.002, s), V(s, -0.002, -s)]
+        elif ground == 'ceiling':
+            points += [V(-s, 0.002, -s), V(s, 0.002, -s), V(s, 0.002, s), V(-s, 0.002, s)]
+        else:
+            points += [V(-s, -s, -0.002), V(s, -s, -0.002), V(s, s, -0.002), V(-s, s, -0.002)]
+        tris += [(base, base + 1, base + 2), (base, base + 2, base + 3)]
+    tree = BVHTree.FromPolygons(points, tris, all_triangles=True)
+    # A step from the vertex toward its triangles, so a ray never starts exactly in a corner.
+    toward = [Vector() for _ in g.p]
+    for a, b, c, _ in g.t:
+        mid = (g.p[a] + g.p[b] + g.p[c]) / 3
+        for i in (a, b, c):
+            toward[i] += (mid - g.p[i]).normalized()
+    dirs = hemisphere(AO_RAYS)
+    shade = []
+    for p, n, inward in zip(g.p, g.n, toward):
+        t = n.orthogonal().normalized()
+        b = n.cross(t)
+        origin = p + n * 0.004
+        if inward.length > 1e-6:
+            origin += inward.normalized() * 0.005
+        occluded = 0.0
+        for d in dirs:
+            ray = t * d.x + b * d.y + n * d.z
+            hit, normal, _, distance = tree.ray_cast(origin, ray, AO_DISTANCE)
+            # Only front faces count: a vertex buried inside another block must not smear black over its own face.
+            if hit is not None and ray.dot(normal) < 0:
+                occluded += 1 - 0.5 * distance / AO_DISTANCE
+        shade.append(max(AO_FLOOR, 1 - AO_STRENGTH * occluded / len(dirs)))
+    return shade
+
+
+# ---------------------------------------------------------------------------------------------------------------- scene
+
+
+def blender(p):
+    return Vector((p.x, -p.z, p.y))
+
+
+def make_materials():
+    out = {}
+    for key, (name, colour, metal, rough) in MATERIALS.items():
+        mat = bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get('Principled BSDF')
+        bsdf.inputs['Base Color'].default_value = (*colour, 1)
+        bsdf.inputs['Metallic'].default_value = metal
+        bsdf.inputs['Roughness'].default_value = rough
+        out[key] = mat
+    return out
+
+
+def build_object(name, fn, at, tilt, ground, materials):
+    g = Geo()
+    fn(g)
+    # Bake in the part's own frame, with the ground where it really is.
+    place = Matrix.Translation(at) @ Matrix.Rotation(tilt, 4, 'X')
+    if ground and (at.length > 0 or tilt):
+        raise ValueError(f'{name}: a grounded part cannot have a transform')
+    shade = bake(g, ground)
+    used_verts = sorted({i for t in g.t for i in t[:3]})
+    remap = {old: new for new, old in enumerate(used_verts)}
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([blender(g.p[i]) for i in used_verts], [], [[remap[i] for i in t[:3]] for t in g.t])
+    keys = list(dict.fromkeys(t[3] for t in g.t))
+    for key in keys:
+        mesh.materials.append(materials[key])
+    mesh.polygons.foreach_set('material_index', [keys.index(t[3]) for t in g.t])
+    mesh.polygons.foreach_set('use_smooth', [True] * len(g.t))
+    mesh.normals_split_custom_set_from_vertices([blender(g.n[i]) for i in used_verts])
+    colour = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
+    colour.data.foreach_set('color', [c for i in used_verts for c in (shade[i], shade[i], shade[i], 1.0)])
+    mesh.color_attributes.active_color = colour
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = blender(place.translation)
+    obj.rotation_euler = (tilt, 0, 0)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj, len(g.t)
+
+
+def clear_scene():
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def export(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(
+        filepath=str(path), export_format='GLB', export_yup=True, export_apply=False,
+        export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_texcoords=False, export_normals=True,
+        export_materials='EXPORT', export_animations=False, export_cameras=False, export_lights=False)
+
+
+# -------------------------------------------------------------------------------------------------------------- budgets
+
+
+def check_budgets(tris):
+    """Triangles of each object as the game draws it."""
+    door = 2 * (tris['door_post'] + tris['door_post_state'] + tris['door_leaf']) + tris['door_header'] + tris['door_header_state']
+    console = tris['console_body'] + tris['console_screen_state'] + tris['console_back_state']
+    switch = console + tris['console_lever']
+    button = console + tris['console_button_state'] + 10 * tris['console_segment']
+    rows = [
+        ('door (assembled)', door, 1200),
+        ('console with lever', switch, 1000),
+        ('console with button and ten segments', button, 1000),
+        ('node', tris['node_base'] + tris['node_ring'] + tris['node_orb'], 1500),
+        ('plate', tris['plate_base'] + tris['plate_disc_state'] + tris['plate_line_state'], 700),
+        ('laser_post_low with lens', tris['laser_post_low'] + tris['laser_lens_state'], 400),
+        ('laser_post_tall', tris['laser_post_tall'], 400),
+        ('decor_rack', tris['decor_rack'], 1000),
+        ('decor_crate', tris['decor_crate'], 600),
+        ('decor_pipe', tris['decor_pipe'], 400),
+    ]
+    grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe')
+    rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
+    print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
+    over = []
+    for name, n, budget in rows:
+        print(f'  {name:40s} {n:5d} / {budget}' + ('   OVER' if n > budget else ''))
+        if n > budget:
+            over.append(name)
+    return over
+
+
+# -------------------------------------------------------------------------------------------------------------- preview
+
+STATE_BLUE = (0.023, 0.152, 1.0)
+
+
+def preview_materials():
+    """Dress the materials for the preview renders, with the baked shading multiplied in like the game does."""
+    for key, (name, colour, metal, rough) in MATERIALS.items():
+        mat = bpy.data.materials[name]
+        tree = mat.node_tree
+        bsdf = tree.nodes.get('Principled BSDF')
+        if key in ('state', 'emissive'):
+            glow = STATE_BLUE if key == 'state' else (0.05, 0.6, 0.85)
+            bsdf.inputs['Base Color'].default_value = (glow[0] * 0.15, glow[1] * 0.15, glow[2] * 0.15, 1)
+            bsdf.inputs['Emission Color'].default_value = (*glow, 1)
+            bsdf.inputs['Emission Strength'].default_value = 0.95
+            continue
+        attr = tree.nodes.new('ShaderNodeAttribute')
+        attr.attribute_name = 'Col'
+        mix = tree.nodes.new('ShaderNodeMix')
+        mix.data_type = 'RGBA'
+        mix.blend_type = 'MULTIPLY'
+        mix.inputs[0].default_value = 0.85
+        mix.inputs[6].default_value = (*colour, 1)
+        tree.links.new(attr.outputs['Color'], mix.inputs[7])
+        tree.links.new(mix.outputs[2], bsdf.inputs['Base Color'])
+
+
+def orb_material():
+    mat = bpy.data.materials.new('Preview_Orb')
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Base Color'].default_value = (0.02, 0.12, 0.6, 1)
+    bsdf.inputs['Roughness'].default_value = 0.08
+    bsdf.inputs['Alpha'].default_value = 0.8
+    bsdf.inputs['Emission Color'].default_value = (*STATE_BLUE, 1)
+    bsdf.inputs['Emission Strength'].default_value = 0.45
+    return mat
+
+
+def game_matrix(offset=(0, 0, 0), yaw=0.0, at=(0, 0, 0), tilt=0.0, spin=0.0, lean=0.0, scale=(1, 1, 1), flip=False):
+    """Blender world matrix for a part placed in an assembly, from game-space numbers."""
+    m = Matrix.Translation(blender(Vector(offset))) @ Matrix.Rotation(yaw, 4, 'Z')
+    if flip:
+        m = m @ Matrix.Rotation(math.pi, 4, 'X')
+    m = m @ Matrix.Translation(blender(Vector(at))) @ Matrix.Rotation(tilt, 4, 'X')
+    # spin is about the part's own up axis (game y = Blender z), lean about its own x.
+    m = m @ Matrix.Rotation(spin, 4, 'Z') @ Matrix.Rotation(lean, 4, 'X')
+    return m @ Matrix.Diagonal((scale[0], scale[2], scale[1], 1))
+
+
+def assemblies():
+    turn = math.pi
+    door = [('door_post', {'offset': (-1.35, 0, 0)}), ('door_post', {'offset': (1.35, 0, 0), 'yaw': turn}),
+            ('door_post_state', {'offset': (-1.35, 0, 0)}), ('door_post_state', {'offset': (1.35, 0, 0), 'yaw': turn}),
+            ('door_header', {}), ('door_header_state', {}), ('door_leaf', {'offset': (-0.6, 0, 0)}),
+            ('door_leaf', {'offset': (0.6, 0, 0), 'yaw': turn})]
+    console = [('console_body', {}), ('console_screen_state', {}), ('console_back_state', {})]
+    switch = console + [('console_lever', {'lean': math.radians(-28)})]
+    button = console + [('console_button_state', {})]
+    button += [('console_segment', {'spin': i * 2 * math.pi / 10}) for i in range(10)]
+    # One post turned so its lens looks past the camera's left, like the sheet's.
+    low = [('laser_post_low', {'yaw': -math.pi / 2}), ('laser_lens_state', {'yaw': -math.pi / 2})]
+    frame = [('laser_post_tall', {'offset': (-1.3, 0, 0)}), ('laser_post_tall', {'offset': (1.3, 0, 0), 'yaw': turn}),
+             ('laser_header', {'scale': (2.4, 1, 1)})]
+    node = [('node_base', {}), ('node_ring', {}), ('node_orb', {})]
+    plate = [('plate_base', {}), ('plate_disc_state', {}), ('plate_line_state', {})]
+    furnace = [('furnace_base', {}), ('furnace_grate', {})]
+    deck = [('platform_deck', {'offset': (0, 0.4, 0)})]
+    objects = [(door, -28, 14), (plate, 18, 32), (switch, 30, 30), (low, -30, 22), (node, 0, 14), (button, 30, 30),
+               (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30)]
+
+    def single(name, az=30, el=20, extra=None, **kw):
+        return ([(name, kw)] + (extra or []), az, el)
+
+    props = [
+        single('decor_rack', 28, 18), single('decor_pipe', 40, 24), single('decor_crate', 32, 26),
+        single('decor_console', 30, 14),
+        single('decor_elbow', 34, 34), single('decor_cable', 22, 14),
+        ([('decor_vent', {}), ('decor_vent_fan', {})], 24, 12), single('decor_conduit', 24, 18),
+        single('decor_placard', 22, 10), single('decor_canister', 30, 20), single('decor_pillar', 30, 12),
+        single('decor_ceiling_vent', 24, 42, flip=True), single('decor_duct', 30, 36, flip=True),
+        single('decor_truss', 24, 46, flip=True),
+        single('trim_roundel', 20, 10), single('trim_stud', 30, 22), single('trim_bracket', 30, 22),
+        ([('console_body', {}), ('console_screen_state', {}), ('console_back_state', {}),
+          ('console_button_state', {})], 205, 24),
+        ([('laser_post_low', {'offset': (-0.45, 0, 0)}), ('laser_lens_state', {'offset': (-0.45, 0, 0)}),
+          ('laser_post_low', {'offset': (0.45, 0, 0), 'yaw': math.pi}),
+          ('laser_lens_state', {'offset': (0.45, 0, 0), 'yaw': math.pi})], 18, 20),
+        ([('door_leaf', {})], 24, 8),
+    ]
+    return objects, props
+
+
+def look(camera, az, el, corners):
+    """Point an orthographic camera at the corners from azimuth/elevation (degrees) and fit them."""
+    a, e = math.radians(az), math.radians(el)
+    toward = Vector((math.sin(a) * math.cos(e), math.sin(e), math.cos(a) * math.cos(e)))
+    back = blender(toward)
+    quat = (-back).to_track_quat('-Z', 'Y')
+    right, up = quat @ Vector((1, 0, 0)), quat @ Vector((0, 1, 0))
+    xs = [c.dot(right) for c in corners]
+    ys = [c.dot(up) for c in corners]
+    mid = right * (min(xs) + max(xs)) / 2 + up * (min(ys) + max(ys)) / 2
+    mid += back.normalized() * (sum(c.dot(back.normalized()) for c in corners) / len(corners))
+    camera.location = mid + back.normalized() * 30
+    camera.rotation_euler = quat.to_euler()
+    camera.data.ortho_scale = max(max(xs) - min(xs), max(ys) - min(ys)) * 1.1
+
+
+def sun(name, energy, colour, toward, angle):
+    light = bpy.data.lights.new(name, 'SUN')
+    light.energy, light.color, light.angle = energy, colour, math.radians(angle)
+    obj = bpy.data.objects.new(name, light)
+    obj.rotation_euler = (-blender(Vector(toward))).to_track_quat('-Z', 'Y').to_euler()
+    bpy.context.scene.collection.objects.link(obj)
+
+
+def render_previews(out_dir, parts, sheets=None):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    preview_materials()
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = 40
+    scene.cycles.use_denoising = True
+    scene.render.film_transparent = True
+    scene.view_settings.view_transform = 'Standard'
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGBA'
+    world = bpy.data.worlds.new('preview')
+    world.use_nodes = True
+    background = world.node_tree.nodes['Background']
+    background.inputs[0].default_value = (0.78, 0.76, 0.73, 1)
+    background.inputs[1].default_value = 0.62
+    scene.world = world
+    # Warm soft key from the upper left, a cooler fill from the right, a rim from behind.
+    sun('key', 2.3, (1.0, 0.93, 0.83), (-0.55, 0.8, 0.55), 40)
+    sun('fill', 0.75, (0.88, 0.92, 1.0), (0.9, 0.25, 0.35), 60)
+    sun('rim', 0.8, (1.0, 0.97, 0.93), (0.25, 0.55, -0.85), 30)
+    camera = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+    camera.data.type = 'ORTHO'
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    bpy.ops.mesh.primitive_plane_add(size=60)
+    ground = bpy.context.active_object
+    ground.is_shadow_catcher = True
+    orb = orb_material()
+    line = bpy.data.materials['Kit_State'].copy()
+    line.node_tree.nodes.get('Principled BSDF').inputs['Emission Color'].default_value = (0.3, 0.75, 1.0, 1)
+    line.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = 1.4
+    for obj in parts.values():
+        obj.hide_render = True
+
+    if sheets is None:
+        objects, props = assemblies()
+        sheets = (('kit_objects', objects, 3, 534), ('kit_props', props, 4, 400))
+    grey = np.array([0.505, 0.505, 0.505])
+    for sheet, cells, cols, cell in sheets:
+        width = min(1600, cols * cell)
+        scene.render.resolution_x = scene.render.resolution_y = cell
+        rows = math.ceil(len(cells) / cols)
+        canvas = np.ones((rows * cell, width, 4), dtype=np.float32)
+        canvas[..., :3] = grey
+        for index, (items, az, el) in enumerate(cells):
+            placed = []
+            for name, kw in items:
+                source = parts[name]
+                copy = source.copy()
+                if name == 'plate_line_state':
+                    copy.data = source.data.copy()
+                    copy.data.materials.clear()
+                    copy.data.materials.append(line)
+                if name == 'node_orb':
+                    copy.data = source.data.copy()
+                    copy.data.materials.clear()
+                    copy.data.materials.append(orb)
+                scene.collection.objects.link(copy)
+                anchor = source.location
+                at = (anchor.x, anchor.z, -anchor.y)
+                copy.matrix_world = game_matrix(at=at, tilt=source.rotation_euler.x, **kw)
+                copy.hide_render = False
+                placed.append(copy)
+            bpy.context.view_layer.update()
+            corners = [o.matrix_world @ Vector(c) for o in placed for c in o.bound_box]
+            low = min(c.z for c in corners)
+            ground.location = (0, 0, low - 0.001)
+            look(camera, az, el, corners)
+            path = out_dir / f'_{sheet}_{index}.png'
+            scene.render.filepath = str(path)
+            bpy.ops.render.render(write_still=True)
+            image = bpy.data.images.load(str(path))
+            pixels = np.empty(cell * cell * 4, dtype=np.float32)
+            image.pixels.foreach_get(pixels)
+            pixels = pixels.reshape(cell, cell, 4)
+            bpy.data.images.remove(image)
+            path.unlink()
+            row, col = divmod(index, cols)
+            x0 = col * (width // cols)
+            y0 = (rows - 1 - row) * cell
+            w = min(cell, width - x0)
+            alpha = pixels[:, :w, 3:4]
+            canvas[y0:y0 + cell, x0:x0 + w, :3] = pixels[:, :w, :3] * alpha + grey * (1 - alpha)
+            for o in placed:
+                bpy.data.objects.remove(o, do_unlink=True)
+        image = bpy.data.images.new(sheet, width, rows * cell, alpha=True)
+        image.pixels.foreach_set(canvas.ravel())
+        image.filepath_raw = str(out_dir / f'{sheet}.png')
+        image.file_format = 'PNG'
+        image.save()
+        print(f'preview: {image.filepath_raw}')
+
+
+def main():
+    argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    preview = Path(argv[argv.index('--preview') + 1]).resolve() if '--preview' in argv else None
+    clear_scene()
+    materials = make_materials()
+    parts, tris = {}, {}
+    for name, fn, at, tilt, ground in PARTS:
+        parts[name], tris[name] = build_object(name, fn, at, tilt, ground, materials)
+    export(OUTPUT)
+    size = OUTPUT.stat().st_size
+    print(f'{OUTPUT.name}: {size / 1024:.0f} KB, {len(parts)} parts, {sum(tris.values())} triangles')
+    over = check_budgets(tris)
+    if preview:
+        render_previews(preview, parts)
+    if over:
+        print('FAIL over budget:', ', '.join(over))
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

@@ -63,6 +63,16 @@ export class EndingFX {
     this.coneMats.forEach((m, i) => {
       m.uniforms.uIntensity.value = this.coneBase[i] * Math.max(0.05, power) * (1 - 0.7 * emergency);
     });
+    // The lamp faces and their reflection in the floor follow the strips: out with the power, red in the emergency.
+    const lamp = this.mats.lamp;
+    if (lamp) {
+      lamp.color.copy(lamp.userData.baseColor).multiplyScalar(Math.max(0.01, power * power));
+      if (emergency > 0) {
+        const pulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(time * 5), 2);
+        lamp.color.lerp(this.neonRed.clone().multiplyScalar(1.6 * pulse), emergency);
+      }
+    }
+    if (this.mats.lab) this.mats.lab.uLampGain.value = power * (1 - emergency);
     // In a bright lab the reflections and the fog would light the blackout on their own: both follow the power.
     this.labEnv?.setPower(Math.max(0.02, power) * (1 - 0.6 * emergency));
     this.scene.fog.color.copy(this.fogBase).multiplyScalar(power).lerp(this.fogRed, emergency);

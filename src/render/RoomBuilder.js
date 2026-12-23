@@ -3,14 +3,13 @@ import { COLORS } from '../core/config.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
 import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
-import { ceilingPanels, clearOfWalls } from './CeilingPanels.js';
+import { ceilingPanels, clearOfWalls, corridorLamp } from './CeilingPanels.js';
+import { bakeLabMap, useLabMap } from './LabMap.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
 
-/** Ceiling lamps: a neutral white face (HDR) in a slim charcoal frame, and the colour of the light they give. */
-const LAMP_FACE = 0xfffefc;
-const LAMP_GLOW = 1.66;
+/** Ceiling lamps: a white face (mats.lamp) in a slim charcoal frame, and the colour of the light they give. */
 const LAMP_LIGHT = 0xfff6ea;
 const FRAME_BORDER = 0.06;
 const FRAME_DEPTH = 0.05;
@@ -107,13 +106,13 @@ const pitMaterial = () =>
     `,
   });
 
-/** A flush ceiling lamp: the frame goes into the `fixtures` batch, the glowing face just below it into `neon`. */
-function addLamp(fixtures, neon, ceilingY, { x, z, w, d }) {
+/** A flush ceiling lamp: the frame goes into the `fixtures` batch, the glowing face just below it into `lamps`. */
+function addLamp(fixtures, lamps, ceilingY, { x, z, w, d }) {
   const under = ceilingY - FRAME_DEPTH;
   const hw = w / 2 + FRAME_BORDER;
   const hd = d / 2 + FRAME_BORDER;
   fixtures.add(x - hw, under, z - hd, x + hw, ceilingY, z + hd);
-  neon.add(x - w / 2, under - 0.005, z - d / 2, x + w / 2, under + 0.005, z + d / 2, LAMP_FACE, LAMP_GLOW);
+  lamps.add(x - w / 2, under - 0.005, z - d / 2, x + w / 2, under + 0.005, z + d / 2);
 }
 
 /**
@@ -129,6 +128,7 @@ export function buildLabGeometry(sim, mats, geos) {
   const ceilings = new InstanceBatch();
   const neon = new InstanceBatch();
   const fixtures = new InstanceBatch();
+  const lamps = new InstanceBatch();
   const glass = new InstanceBatch();
   const roomInfo = [];
   const pitMat = pitMaterial();
@@ -179,7 +179,7 @@ export function buildLabGeometry(sim, mats, geos) {
       neon.add(p.min[0], -0.04, p.max[2], p.max[0], 0.005, p.max[2] + 0.08, COLORS.red, 2.5);
     }
 
-    for (const lamp of ceilingPanels(room.bounds)) addLamp(fixtures, neon, h, lamp);
+    for (const lamp of ceilingPanels(room.bounds)) addLamp(fixtures, lamps, h, lamp);
 
     // The light itself comes from a few anchors, not from every lamp: the point-light pool is fixed.
     const lightDefs = room.cfg.lights ?? [
@@ -222,7 +222,7 @@ export function buildLabGeometry(sim, mats, geos) {
     floors.addBox(c.floor);
     for (const w of c.walls) walls.addBox(w);
     ceilings.addBox(c.ceiling);
-    addLamp(fixtures, neon, CORRIDOR_HEIGHT, { x: c.x, z: (c.z0 + c.z1) / 2, w: 1.2, d: 1.8 });
+    addLamp(fixtures, lamps, CORRIDOR_HEIGHT, corridorLamp(c));
   }
 
   const meshes = {
@@ -232,7 +232,9 @@ export function buildLabGeometry(sim, mats, geos) {
     ceilings: ceilings.build(geos.box, mats.ceiling),
     neon: neon.build(geos.box, mats.neon),
     fixtures: fixtures.build(geos.box, mats.metalDark),
+    lamps: lamps.build(geos.box, mats.lamp),
   };
+  useLabMap(mats.lab, bakeLabMap(sim.rooms, sim.corridors));
   if (glass.items.length) {
     meshes.glass = glass.build(geos.box, mats.glass);
     meshes.glass.renderOrder = 4;

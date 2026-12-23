@@ -28,6 +28,11 @@ export function ceilingPanels({ minX, maxX, minZ, maxZ }) {
   return lamps;
 }
 
+/** A corridor's single lamp, long side along the way through. */
+export function corridorLamp({ x, z0, z1 }) {
+  return { x, z: (z0 + z1) / 2, w: 1.2, d: 1.8 };
+}
+
 /** A light this close to a white wall burns a hot spot into it (m). */
 const LIGHT_CLEARANCE = 1.2;
 const NUDGE_STEP = 0.25;

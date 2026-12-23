@@ -135,14 +135,21 @@
 - [ ] **Step 2: Tune to these targets**, measured on a screenshot at High with the HUD hidden:
 
   | Region | Mean sRGB |
-  | --- | --- |
-  | Lit wall, mid height | 200-232, red at least 4 above blue |
-  | Floor, mid room | 135-185 |
-  | Ceiling between lamps | 185-230 |
-  | Lamp faces | above 240 |
-  | Charcoal frames | below 75 |
+| --- | --- |
+| Back wall, above the rail | 185-200; no wall region more than 10 brighter than the rest |
+| Back wall, below the rail | about 10 darker than above |
+| Side walls | up to 205 |
+| Ceiling between lamps | 140-155 |
+| Lamp faces | 250 or more |
+| Floor | 140-170, darker close to the camera than in the middle distance |
+| Bench sides | about 146 |
+| Cornice where wall meets ceiling | about 92 |
+| Wall seams (seam pixels) | about 130 |
+| Red minus blue | 28-35 on walls and ceiling, 15-25 on the floor |
 
-  Fewer than 1% of pixels outside the lamps and glows may be pure white (all channels 254 or more). The floor shows soft reflections. Corners and the floor line are visibly darker than open wall.
+These are measured from `docs/concepts/room-main.webp`, with the room 6 entrance view at High and the HUD hidden. They replaced a first, brighter table that did not match the concept.
+
+Fewer than 1% of pixels outside the lamps and glows may be pure white (all channels 254 or more). The floor shows soft reflections. Corners and the floor line are visibly darker than open wall.
 - [ ] **Step 3:** Check rooms 1, 5 (tallest), 8 (largest), a corridor and the escape chamber at High, and room 6 at Low, Medium and Ultra (set `graphics` in Settings and reload). No console errors or shader warnings.
 - [ ] **Step 4:** Watch the ending with `__echoDebug.solve(8)`: bright, black, red, then bright again in the escape chamber.
 - [ ] **Step 5:** Run `await __echoDebug.profile()` in room 6 at High, here and on `main` (use `git stash` or a second worktree, never discard work). The total GPU time must be no more than 10% above `main`; if it is, say so with the numbers.

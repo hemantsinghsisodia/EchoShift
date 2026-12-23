@@ -4,7 +4,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { KINDS } from '../src/render/LabSurfaces.js';
 import { ceilingPanels } from '../src/render/CeilingPanels.js';
-import { createMaterials, stateMaterial, useSurfaceMaps, PANEL_PEAK } from '../src/render/Materials.js';
+import { createMaterials, stateMaterial, useSurfaceMaps, PANEL_PEAK, LAMP_GLOW } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
 import { buildLab } from '../src/puzzle/LabLayout.js';
 import { ROOM_CONFIGS } from '../src/rooms/index.js';
@@ -16,7 +16,9 @@ import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/rende
 import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
 import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
-import { SmoothSSAOEffect, BLOOM_THRESHOLD } from '../src/render/PostFX.js';
+import { SmoothSSAOEffect, BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
+import { BloomEffect } from 'postprocessing';
+import { bakeLabMap } from '../src/render/LabMap.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -24,6 +26,26 @@ const fragmentOf = (mat, maps) => {
   const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
   mat.onBeforeCompile(shader, null);
   return shader.fragmentShader;
+};
+
+const fakeCanvasDocument = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) };
+
+/** The whole lab's static geometry, built without a real canvas. */
+const buildStubbedLab = (mats = createMaterials(TIERS.high)) => {
+  vi.stubGlobal('document', fakeCanvasDocument);
+  try {
+    const sim = new Simulation();
+    return { sim, mats, lab: buildLabGeometry(sim, mats, createGeometries()) };
+  } finally {
+    vi.unstubAllGlobals();
+  }
+};
+
+/** The vertex shader a material would compile. */
+const vertexOf = (mat) => {
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  mat.onBeforeCompile(shader, null);
+  return shader.vertexShader;
 };
 
 const dirSize = (dir) => fs.readdirSync(dir).reduce((sum, f) => sum + fs.statSync(path.join(dir, f)).size, 0);
@@ -93,7 +115,7 @@ describe('bright materials', () => {
     const mats = createMaterials(TIERS.high);
     const flat = mats.wall.color.getHex();
     useSurfaceMaps(mats.wall, { albedo: null, normal: null, orm: null, emissive: null });
-    expect(mats.wall.color.getHex()).toBe(0xffffff);
+    expect(mats.wall.color.getHex()).toBe(mats.wall.userData.mapTint);
     expect(mats.wall.color.getHex()).not.toBe(flat);
     expect(mats.wall.userData.surfaceMaps).toBeTruthy();
   });
@@ -264,5 +286,92 @@ describe('reflections and power', () => {
       expect(env.scene.environmentIntensity).toBe(0.75);
       expect(materials.map((m) => m.envMapIntensity)).toEqual([0.5, 0.9]);
     }
+  });
+});
+
+describe('baked contact and lamp map', () => {
+  const sim = new Simulation();
+  const map = bakeLabMap(sim.rooms, sim.corridors);
+  const room = sim.rooms[5];
+  const at = (x, z) => map.sample(room.origin.x + x, room.origin.z + z);
+
+  it('marks the floor beside walls and under benches, and leaves open floor and doorways clear', () => {
+    expect(at(-9.75, 6).walls).toBeGreaterThan(0.3);
+    expect(at(0, 5).walls).toBeLessThan(0.05);
+    // The inner wall's doorway has only a lintel above it.
+    expect(at(0, -5).walls).toBeLessThan(0.15);
+    expect(at(4, 1.5).blocks).toBeGreaterThan(0.85);
+    expect(at(4, 4).blocks).toBeLessThan(0.05);
+  });
+
+  it('lays out the ceiling lamps for the floor to reflect', () => {
+    const lamps = ceilingPanels(room.bounds);
+    for (const lamp of lamps) expect(map.sample(lamp.x, lamp.z).lamps).toBeGreaterThan(0.8);
+    expect(map.sample((lamps[0].x + lamps[1].x) / 2, lamps[0].z).lamps).toBeLessThan(0.1);
+  });
+});
+
+describe('depth on the pale surfaces', () => {
+  it('draws panel seams and contact shading with and without the surface maps, on the lowest tier too', () => {
+    for (const tier of [TIERS.low, TIERS.high]) {
+      for (const maps of [false, true]) {
+        const mats = createMaterials(tier);
+        for (const key of ['wall', 'floor', 'ceiling', 'block']) {
+          expect(fragmentOf(mats[key], maps), `${tier.name} ${key} seams`).toContain('labSeamAxis(puv.x');
+        }
+        for (const key of ['wall', 'floor', 'block']) {
+          expect(fragmentOf(mats[key], maps), `${tier.name} ${key} contact`).toContain('labMapAt(');
+        }
+      }
+    }
+  });
+
+  it('hangs a cornice from the top of each wall, whatever the room height', () => {
+    const mats = createMaterials(TIERS.low);
+    expect(vertexOf(mats.wall)).toContain('vLabTop = (modelMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0)).y');
+    expect(fragmentOf(mats.wall, false)).toContain('#define LAB_CORNICE');
+    expect(fragmentOf(mats.wall, false)).toContain('vLabTop - ');
+    for (const key of ['floor', 'ceiling', 'block']) expect(fragmentOf(createMaterials(TIERS.low)[key], false)).not.toContain('#define LAB_CORNICE');
+
+    // The walls the cornice hangs from reach the ceiling in every room height and in the corridors.
+    const { lab } = buildStubbedLab();
+    const m = new THREE.Matrix4();
+    const tops = new Set();
+    for (let i = 0; i < lab.meshes.walls.count; i++) {
+      lab.meshes.walls.getMatrixAt(i, m);
+      tops.add(Number((m.elements[13] + m.elements[5] / 2).toFixed(2)));
+    }
+    for (const h of [3.6, 5, 6, 7]) expect(tops, `walls up to ${h}`).toContain(h);
+  });
+
+  it('gives benches a charcoal base strip', () => {
+    const fragment = fragmentOf(createMaterials(TIERS.low).block, false);
+    expect(fragment).toContain('#define LAB_BASE_TRIM');
+    expect(fragment).not.toContain('#define LAB_WALL_TRIM');
+  });
+
+  it('takes no mirror highlights from the point lights on the floor', () => {
+    for (const maps of [false, true]) {
+      expect(fragmentOf(createMaterials(TIERS.high).floor, maps)).toContain('reflectedLight.directSpecular *= 0.00');
+    }
+  });
+});
+
+describe('ceiling lamps as the light source', () => {
+  it('are far brighter than anything lit, yet kept out of the bloom by their zero alpha', () => {
+    const { sim, mats, lab } = buildStubbedLab();
+    expect(LAMP_GLOW).toBeGreaterThan(5);
+    expect(lab.meshes.lamps.material).toBe(mats.lamp);
+    expect(lab.meshes.lamps.count).toBe(sim.rooms.reduce((n, r) => n + ceilingPanels(r.bounds).length, 0) + sim.corridors.length);
+    // NoBlending keeps three from forcing alpha to 1.
+    expect(mats.lamp.blending).toBe(THREE.NoBlending);
+    expect(mats.lamp.opacity).toBe(0);
+    expect(mats.lamp.transparent).toBe(false);
+
+    const full = new BloomEffect({ luminanceThreshold: BLOOM_THRESHOLD });
+    useValueThreshold(full);
+    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.5,texel.a)');
+    useHalfResLuminance(full);
+    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.5,t.a)');
   });
 });

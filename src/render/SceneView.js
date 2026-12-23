@@ -10,6 +10,7 @@ import { EndingFX } from './EndingFX.js';
 import { createObjectView, createWireView, createNodeConeMaterials } from './ObjectViews.js';
 import { createEnergyMaterials, energyShared } from './EnergyMaterials.js';
 import { applyFloorReflection } from './FloorReflector.js';
+import { setLabRooms } from './LabMap.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
 import { HunterView } from './HunterView.js';
@@ -48,6 +49,7 @@ export class SceneView {
     this.geos = createGeometries();
 
     this.lab = buildLabGeometry(sim, this.mats, this.geos);
+    this.mats.lab.uLampMirror.value = renderer.tier.planarFloor ? 0 : 1;
     this.scene.add(this.lab.group);
     this.lightRig = new LightRig(this.scene, renderer.tier);
     const nodeCones = createNodeConeMaterials();
@@ -183,6 +185,7 @@ export class SceneView {
 
   /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only), lit dust. */
   applyTier(tier) {
+    this.mats.lab.uLampMirror.value = tier.planarFloor ? 0 : 1;
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
     this.particles.setLit(tier.atmosphere);
   }
@@ -195,6 +198,7 @@ export class SceneView {
   onRoomChange(index) {
     const info = this.lab.roomInfo;
     this.lightRig.assign(info[index], info[index + 1]);
+    setLabRooms(this.mats.lab, [this.sim.rooms[index - 1], this.sim.rooms[index], this.sim.rooms[index + 1]]);
     this.particles.setRoom(this.sim.rooms[index]);
     this.renderer.setRoomAccent(COLORS[this.sim.rooms[index].cfg.accent] ?? COLORS.blue);
     this.renderer.post.setExposureBoost(this.sim.rooms[index].kind === 'escape' ? ESCAPE_EXPOSURE : 1);

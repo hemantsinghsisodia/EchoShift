@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
 import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js';
+import { createLabUniforms } from './LabMap.js';
 
 /**
  * Adds procedural panel seams (or the baked surface maps) with a little per-panel tint/roughness variation using
@@ -9,6 +10,13 @@ import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js'
 const PANEL_VARYINGS = `#include <common>
 varying vec3 vWPos;
 varying vec3 vWNorm;`;
+
+/** The height of the top of this wall instance (a unit box scaled into place), for the cornice under the ceiling. */
+const CORNICE_VERTEX = `
+        vLabTop = 0.0;
+        #ifdef USE_INSTANCING
+          vLabTop = (modelMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0)).y;
+        #endif`;
 
 const PANEL_WORLD = `#include <worldpos_vertex>
         vec4 wp4 = vec4(transformed, 1.0);
@@ -51,30 +59,131 @@ vec2 labReflTilt = vec2(0.0);`;
 /** A colour as a GLSL linear-space vec3 literal. */
 const glslColor = (hex) => `vec3(${new THREE.Color(hex).toArray().map((v) => v.toFixed(4)).join(', ')})`;
 
-/**
- * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a charcoal
- * skirting, a brushed-grey rail at mid height and a soft darkening toward the floor. `labBand` is the share of a
- * pixel's footprint that lies inside a band, so a band thinner than a pixel fades instead of breaking into dashes.
- */
-const TRIM_DECL = `#define LAB_WALL_TRIM
-float labSkirt = 0.0;
-float labRail = 0.0;
-float labBand(float y, float a, float b, float w) {
+/** Shared by everything drawn on the panels: how much of a pixel lies inside a band, or inside the nearest seam. */
+const PANEL_FNS = `float labBand(float y, float a, float b, float w) {
   return clamp((min(y + 0.5 * w, b) - max(y - 0.5 * w, a)) / w, 0.0, 1.0);
+}
+// An exact box filter over the pixel's footprint, so a seam thinner than a pixel fades toward its average coverage
+// instead of breaking into dashes or shimmering; far away, where a pixel spans whole panels, it is the average.
+float labSeamAxis(float p, float size, float width) {
+  float f = max(fwidth(p), 1e-5) * 1.15;
+  float d = abs(fract(p / size + 0.5) - 0.5) * size;
+  float line = clamp((min(d + 0.5 * f, 0.5 * width) - max(d - 0.5 * f, -0.5 * width)) / f, 0.0, 1.0);
+  return mix(line, width / size, smoothstep(0.3, 0.6, f / size));
 }`;
 
+const MAP_DECL = `uniform sampler2D uLabMap;
+uniform vec4 uLabXform;
+uniform vec4 uLabRoom[3];
+uniform vec3 uLabRoomH;
+uniform float uLampGain;
+uniform float uLampMirror;
+vec4 labMapAt(vec2 xz) {
+  return texture2D(uLabMap, (xz - uLabXform.xy) * uLabXform.zw);
+}`;
+
+/**
+ * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a charcoal
+ * skirting, a brushed-grey rail at mid height, a lower wall a shade darker than the upper and a soft darkening toward
+ * the floor. `labBand` is the share of a pixel's footprint that lies inside a band, so a band thinner than a pixel
+ * fades instead of breaking into dashes. Benches (and every block) get the charcoal strip alone.
+ */
+const TRIM_DECL = {
+  wall: `#define LAB_WALL_TRIM
+#define LAB_CORNICE
+varying float vLabTop;
+float labSkirt = 0.0;
+float labRail = 0.0;`,
+  base: `#define LAB_BASE_TRIM
+float labSkirt = 0.0;
+float labRail = 0.0;`,
+};
+
 /** Only upright faces at or above the floor: the walls of the pits (below y = 0) stay as they are. */
-const TRIM_COLOR = `
+const TRIM_COLOR = {
+  wall: `
         {
           float labFy = max(fwidth(vWPos.y), 1e-4);
           if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
             labSkirt = labBand(vWPos.y, -1.0, 0.14, labFy);
             labRail = labBand(vWPos.y, 2.46, 2.54, labFy);
-            diffuseColor.rgb *= mix(0.8, 1.0, smoothstep(0.0, 0.7, vWPos.y));
+            diffuseColor.rgb *= mix(0.79, 1.0, smoothstep(2.44, 2.56, vWPos.y)) * mix(0.7, 1.0, smoothstep(0.0, 0.8, vWPos.y));
             diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
             diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x8d929b)}, labRail);
+            // The cornice where the wall meets the ceiling, with the shade gathered under it. Rooms differ in height,
+            // so it hangs from the top of the wall itself (walls lower than a corridor have none).
+            if (vLabTop > 3.4) {
+              diffuseColor.rgb *= mix(1.0, 0.86, smoothstep(vLabTop - 0.7, vLabTop - 0.1, vWPos.y));
+              diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x615b56)}, labBand(vWPos.y, vLabTop - 0.11, vLabTop + 1.0, labFy));
+            }
           }
+        }`,
+  base: `
+        {
+          float labFy = max(fwidth(vWPos.y), 1e-4);
+          if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
+            labSkirt = labBand(vWPos.y, -1.0, 0.16, labFy);
+            diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.6, vWPos.y));
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
+          }
+        }`,
+};
+
+/** The seams themselves: the baked maps' grooves are too faint to read from across a room. */
+const seamColor = (width, dark) => `
+        {
+          float labSeam = max(labSeamAxis(puv.x, uPanel.x, ${width.toFixed(4)}), labSeamAxis(puv.y, uPanel.y, ${width.toFixed(4)}));
+          diffuseColor.rgb *= 1.0 - labSeam * ${dark.toFixed(3)};
         }`;
+
+/**
+ * Contact shading from the baked lab map (every tier). On the floor: beside walls and under and beside benches, and a
+ * darkening close to the camera, as a polished floor seen from above shows. On walls and bench sides: the corners.
+ * On the ceiling: the line where it meets the walls.
+ */
+const CONTACT_COLOR = {
+  floor: `
+        if (vWNorm.y > 0.5 && vWPos.y < 0.05) {
+          vec4 labM = labMapAt(vWPos.xz);
+          diffuseColor.rgb *= 1.0 - 0.55 * smoothstep(0.02, 0.55, max(labM.r, labM.g));
+          diffuseColor.rgb *= mix(1.0, 0.66, smoothstep(0.1, 0.45, normalize(cameraPosition - vWPos).y));
+        }`,
+  upright: `
+        if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
+          vec4 labM = labMapAt(vWPos.xz + normalize(vWNorm).xz * 0.35);
+          float labOcc = vWPos.y < 1.2 ? max(labM.r, labM.g) : labM.r;
+          diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.08, 0.45, labOcc);
+        }`,
+  ceiling: `
+        if (vWNorm.y < -0.5) {
+          diffuseColor.rgb *= 1.0 - 0.3 * smoothstep(0.02, 0.5, labMapAt(vWPos.xz).r);
+        }`,
+};
+
+/**
+ * The floor's reflection of the ceiling lamps, worked out from the lab map: follow the mirrored view ray up to the
+ * ceiling and ask whether a lamp is there. Several weighted taps along the ray draw it out into the soft streak a
+ * polished floor shows. It takes the place of the point lights' highlights, which were round white blobs no lamp could make.
+ */
+const LAMP_REFLECTION = `
+        if (vWNorm.y > 0.5 && vWPos.y < 0.05) {
+          vec3 labV = normalize(cameraPosition - vWPos);
+          vec3 labR = vec3(-labV.x, max(labV.y, 0.02), -labV.z);
+          float labLamp = 0.0;
+          for (int i = 0; i < 3; i++) {
+            vec4 rc = uLabRoom[i];
+            if (vWPos.x < rc.x || vWPos.x > rc.z || vWPos.z < rc.y || vWPos.z > rc.w) continue;
+            float reach = uLabRoomH[i] / labR.y;
+            for (int k = -3; k <= 3; k++) {
+              vec2 hit = vWPos.xz + labR.xz * reach * (1.0 + 0.05 * float(k));
+              float inside = step(rc.x, hit.x) * step(hit.x, rc.z) * step(rc.y, hit.y) * step(hit.y, rc.w);
+              labLamp += inside * labMapAt(hit).b * (4.0 - abs(float(k))) / 16.0;
+            }
+          }
+          float fres = 0.08 + 0.92 * pow(1.0 - clamp(labV.y, 0.0, 1.0), 3.0);
+          outgoingLight += vec3(1.0, 0.95, 0.88) * labLamp * fres * 0.55 * uLampGain * uLampMirror;
+        }
+        #include <opaque_fragment>`;
 
 /** Applied after every map has had its say: the trim is its own material and has no panel grooves. */
 const TRIM_SURFACE = `roughnessFactor = mix(mix(roughnessFactor, 0.55, labSkirt), 0.38, labRail);
@@ -83,12 +192,15 @@ const TRIM_SURFACE = `roughnessFactor = mix(mix(roughnessFactor, 0.55, labSkirt)
         #include <lights_physical_fragment>`;
 
 /**
- * `flush` marks the ceiling: the lamps sit in it, so they cannot light it directly. Without this, the point-light
- * anchors just below would burn white discs into it and set off the bloom.
+ * Scales the light that comes straight from the lamps' point lights. The ceiling takes almost none (the lamps sit in
+ * it); walls take part, so a light anchor close to one does not burn a hot spot into it; the floor takes no highlight.
  */
-const FLUSH_LIGHT = `#include <lights_fragment_end>
-        reflectedLight.directDiffuse *= 0.06;
-        reflectedLight.directSpecular *= 0.06;`;
+const directScale = ({ diffuse, specular }) => `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= ${diffuse.toFixed(2)};
+        reflectedLight.directSpecular *= ${specular.toFixed(2)};
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularDirect *= ${specular.toFixed(2)};
+        #endif`;
 
 /**
  * The brightest a lit panel may get. A lamp's light anchor hangs close enough to some walls to lift a patch of plain
@@ -106,44 +218,41 @@ const PANEL_ROLL_OFF = `#include <opaque_fragment>
           }
         }`;
 
-export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false, flush = false } = {}) {
-  const seam = seamDark.toFixed(3);
+/**
+ * Options: `seamWidth` (m); `trim` 'wall' (skirting, rail, cornice) or 'base' (a bench's charcoal strip); `lab` the lab
+ * map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it; `direct`
+ * the share of the point lights' light it takes.
+ */
+export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, trim = null, lab = null, contact = null, direct = null } = {}) {
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
     // Appended to the colour chunk, the common chunk and just before the material is assembled.
-    const trimDecl = trim ? TRIM_DECL : '';
-    const trimColor = trim ? TRIM_COLOR : '';
+    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${trim ? TRIM_DECL[trim] : ''}`;
+    const paint = `${seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
-    if (flush) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', FLUSH_LIGHT);
+    if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', PANEL_ROLL_OFF);
+    // Ahead of the colour being written out, so it goes through the same ceiling as the rest.
+    if (lab && contact === 'floor') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', LAMP_REFLECTION);
+    if (lab) Object.assign(shader.uniforms, lab);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', PANEL_VARYINGS)
-      .replace('#include <worldpos_vertex>', PANEL_WORLD);
+      .replace('#include <common>', trim === 'wall' ? `${PANEL_VARYINGS}\nvarying float vLabTop;` : PANEL_VARYINGS)
+      .replace('#include <worldpos_vertex>', trim === 'wall' ? PANEL_WORLD + CORNICE_VERTEX : PANEL_WORLD);
     if (!maps) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform vec2 uPanel;
 ${REFL_TILT_DECL}
-${trimDecl}`)
+${decl}`)
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
         vec3 an = abs(vWNorm);
         vec2 puv = an.y > 0.5 ? vWPos.xz : (an.x > 0.5 ? vWPos.zy : vWPos.xy);
         vec2 cell = floor(puv / uPanel);
-        vec2 local = abs(fract(puv / uPanel) - 0.5) * uPanel;
-        vec2 edge = 0.5 * uPanel - local;
-        // Derivative-aware seam: widen the falloff by the pixel footprint (fw, from the continuous panel
-        // coordinate, not the fract'd one) so it stays anti-aliased, and as the footprint outgrows the seam
-        // fade its contrast to the average seam coverage so distant seams do not flicker or crawl.
-        vec2 pw = fwidth(puv);
-        float fw = max(pw.x, pw.y);
-        float seamW = 0.035;
-        float seamLine = 1.0 - smoothstep(0.0, seamW + fw, min(edge.x, edge.y));
-        float seamAvg = min(1.0, 0.5 * seamW * (1.0 / uPanel.x + 1.0 / uPanel.y));
-        float seam = mix(seamAvg, seamLine, 1.0 - smoothstep(seamW, 4.0 * seamW, fw));
         float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-        diffuseColor.rgb *= (0.985 + 0.03 * hsh) * (1.0 - seam * ${seam});${trimColor}`,
+        float seam = max(labSeamAxis(puv.x, uPanel.x, ${seamWidth.toFixed(4)}), labSeamAxis(puv.y, uPanel.y, ${seamWidth.toFixed(4)}));
+        diffuseColor.rgb *= 0.985 + 0.03 * hsh;${paint}`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -168,7 +277,7 @@ ${trimDecl}`)
         uniform sampler2D uOrm;
         uniform sampler2D uEmissive;
         ${REFL_TILT_DECL}
-        ${trimDecl}
+        ${decl}
         ${PUV_FN}`,
       )
       .replace(
@@ -239,7 +348,7 @@ ${trimDecl}`)
         // border would otherwise give huge derivatives and a 1px line of the coarsest mip along every seam.
         vec2 tGx = dFdx(puv / uPanel) * tFlip;
         vec2 tGy = dFdy(puv / uPanel) * tFlip;
-        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * (0.985 + 0.03 * hsh);${trimColor}`,
+        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * (0.985 + 0.03 * hsh);${paint}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -258,19 +367,24 @@ ${trimDecl}`)
       );
   };
   mat.customProgramCacheKey = () =>
-    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${flush ? 'flush-' : ''}${mat.userData.surfaceMaps ? 'tex12' : 'flat5'}`;
+    `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
+    `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex13' : 'flat6'}`;
   return mat;
 }
+
+/** A lamp face's colour and HDR strength: the tone curve needs this much to show it as white. */
+const LAMP_FACE = 0xfffefc;
+export const LAMP_GLOW = 5.5;
 
 /**
  * Surface colours. `flat` stands in while the maps are missing and looks like the textured surface; `tint` multiplies
  * the albedo map once it is there (the map already carries the true colour).
  */
 const SURFACES = {
-  floor: { flat: 0xa3a19d, tint: 0xb0b0b0 },
-  wall: { flat: 0xeee7db, tint: 0xffffff },
-  ceiling: { flat: 0xedeae4, tint: 0xffffff },
-  block: { flat: 0xa8a7a2, tint: 0xb4b8bd },
+  floor: { flat: 0xa89f96, tint: 0xaea7a0 },
+  wall: { flat: 0xcbc2b4, tint: 0xdbd6d2 },
+  ceiling: { flat: 0xb8ada0, tint: 0xc6bdb3 },
+  block: { flat: 0xa5a29b, tint: 0xb1b2b5 },
 };
 
 /** Switch a panel material to its baked surface set. */
@@ -349,29 +463,36 @@ export function createMaterials(tier = null) {
     mat.userData.mapTint = SURFACES[kind].tint;
     return mat;
   };
+  const lab = createLabUniforms();
   // Coats are thin: a strong one on a pale surface mirrors the ceiling lamps as harsh white slabs.
   const m = {
-    // Polished light grey floor: soft reflections of the lamps and walls.
+    // Polished grey floor. No highlights from the point lights: its lamp reflections come from the lab map.
     floor: applyPanels(
       surface('floor', lit({ metalness: 0.05, roughness: 0.36, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
-      2, 2, 0.8,
+      2, 2, 0.6, { seamWidth: 0.018, lab, contact: 'floor', direct: { diffuse: 0.75, specular: 0 } },
     ),
-    // Warm off-white ceramic. Matte: a glossier wall turns each light anchor into a tinted hot spot.
+    // Warm off-white ceramic. Matte, and lit mostly from all around: the point lights alone made hot spots.
     wall: applyPanels(
-      surface('wall', lit({ metalness: 0, roughness: 0.85, envMapIntensity: 0.5 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
-      2.5, 2.5, 0.6, { trim: true },
+      surface('wall', lit({ metalness: 0, roughness: 0.85, envMapIntensity: 1.0 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
+      2.5, 2.5, 0.8, { seamWidth: 0.038, trim: 'wall', lab, contact: 'upright', direct: { diffuse: 0.15, specular: 0.08 } },
     ),
     ceiling: applyPanels(
       surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.8 })),
-      2.5, 2.5, 0.5, { flush: true },
+      2.5, 2.5, 0.45, { seamWidth: 0.026, lab, contact: 'ceiling', direct: { diffuse: 0.06, specular: 0.06 } },
     ),
-    block: applyPanels(surface('block', lit({ metalness: 0.35, roughness: 0.45, envMapIntensity: 0.6 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 })), 1.1, 1.1, 0.65),
-    door: applyPanels(lit({ color: 0xc3c5c8, metalness: 0.4, roughness: 0.42, envMapIntensity: 0.7 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 }), 0.6, 0.8, 0.5),
+    block: applyPanels(
+      surface('block', lit({ metalness: 0.35, roughness: 0.45, envMapIntensity: 0.6 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 })),
+      1.1, 1.1, 0.5, { seamWidth: 0.014, trim: 'base', lab, contact: 'upright', direct: { diffuse: 0.6, specular: 0.15 } },
+    ),
+    door: applyPanels(lit({ color: 0xc3c5c8, metalness: 0.4, roughness: 0.42, envMapIntensity: 0.7 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 }), 0.6, 0.8, 0.5, { seamWidth: 0.05 }),
     metal: lit({ color: 0x8d929b, metalness: 0.8, roughness: 0.38, envMapIntensity: 0.9 }, { clearcoat: 0.2, clearcoatRoughness: 0.2 }),
     // Charcoal: frames, plinths and posts.
     metalDark: lit({ color: 0x2b2f36, metalness: 0.5, roughness: 0.5, envMapIntensity: 0.6 }, { clearcoat: 0.1, clearcoatRoughness: 0.3 }),
     pitFloor: new THREE.MeshBasicMaterial({ color: 0x050208 }),
     glass: glassMaterial(tier?.transmission ?? false),
+    // The ceiling lamps' faces. Zero alpha marks them for the bloom to skip (PostFX): they are far brighter than
+    // anything lit, and they cover so much of the screen that blooming them would haze the whole frame.
+    lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(LAMP_FACE).multiplyScalar(LAMP_GLOW), blending: THREE.NoBlending, opacity: 0 }),
     // Thin floor/ceiling/wall strips (a few cm wide): widened to >= ~1 px on screen so they fade instead of dashing (see LineWiden).
     neon: applyLineWiden(new THREE.MeshBasicMaterial({ color: 0xffffff })),
 
@@ -388,6 +509,8 @@ export function createMaterials(tier = null) {
     off: glow(0x1a2233, 1),
   };
   m.neon.userData.baseColor = m.neon.color.clone();
+  m.lamp.userData.baseColor = m.lamp.color.clone();
+  m.lab = lab;
   return m;
 }
 

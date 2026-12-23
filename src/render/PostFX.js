@@ -32,14 +32,15 @@ export const TONE_KEEP = 0.8;
  * Bloom picks its bright pixels by the *strongest colour channel* instead of Rec.709 luminance.
  * Saturated neon has a low luminance (a pure blue or red at HDR 2.0 is only ~0.4) and would never
  * clear the threshold, so lasers, plates and the trims did not glow at all; max-channel makes
- * every hue bloom evenly. The threshold sits above the brightest lit surface and above the ceiling
- * lamps' faces: the lamps cover a large part of the screen, and if they bloomed the whole frame
- * would haze over and lose their slim frames.
+ * every hue bloom evenly. The threshold sits above the brightest lit surface. The ceiling lamps' faces
+ * are far above it but are skipped (zero alpha): they cover a large part of the screen, and if they
+ * bloomed the whole frame would haze over and lose their slim frames.
  */
 export const BLOOM_THRESHOLD = 1.7;
 export function useValueThreshold(bloom) {
   const material = bloom.luminanceMaterial;
-  material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b));');
+  // Zero alpha marks a surface that must not bloom (the ceiling lamps, see createMaterials).
+  material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b))*step(0.5,texel.a);');
   material.needsUpdate = true;
 }
 
@@ -58,7 +59,7 @@ export function useHalfResLuminance(bloom) {
     material.fragmentShader.slice(0, start) +
     `uniform vec2 uTexel;
 varying vec2 vUv;
-vec4 lumaTap(vec2 uv){vec4 t=texture2D(inputBuffer,uv);float l=max(t.r,max(t.g,t.b));return t*smoothstep(threshold,threshold+smoothing,l);}
+vec4 lumaTap(vec2 uv){vec4 t=texture2D(inputBuffer,uv);float l=max(t.r,max(t.g,t.b))*step(0.5,t.a);return t*smoothstep(threshold,threshold+smoothing,l);}
 void main(){vec2 o=uTexel*0.5;gl_FragColor=(lumaTap(vUv+vec2(-o.x,-o.y))+lumaTap(vUv+vec2(o.x,-o.y))+lumaTap(vUv+vec2(-o.x,o.y))+lumaTap(vUv+vec2(o.x,o.y)))*0.25;}`;
   material.uniforms.uTexel = { value: new THREE.Vector2(1, 1) };
   material.needsUpdate = true;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { KINDS } from '../src/render/LabSurfaces.js';
 import { ceilingPanels } from '../src/render/CeilingPanels.js';
-import { createMaterials, useSurfaceMaps } from '../src/render/Materials.js';
+import { createMaterials, stateMaterial, useSurfaceMaps } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
 import { buildLab } from '../src/puzzle/LabLayout.js';
 import { ROOM_CONFIGS } from '../src/rooms/index.js';
@@ -13,6 +13,9 @@ import { createGeometries } from '../src/render/Geometries.js';
 import { Simulation } from '../src/core/Simulation.js';
 import { LabEnvironment } from '../src/render/LabEnvironment.js';
 import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
+import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
+import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
+import { COLORS } from '../src/core/config.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -168,6 +171,52 @@ describe('light anchors and ceiling dressing', () => {
     }
     // The dressing moves aside; it does not vanish.
     expect(ceilingPieces).toBeGreaterThan(10);
+  });
+});
+
+describe('readable hazards and objectives', () => {
+  const viewCtx = () => ({ mats: createMaterials(TIERS.high), geos: createGeometries(), energy: createEnergyMaterials(COLORS), ...createNodeConeMaterials() });
+  const amber = new THREE.Color(COLORS.amber);
+
+  it('marks objectives in amber', () => {
+    const mats = createMaterials(TIERS.high);
+    expect(COLORS.amber).toBe(0xffb020);
+    expect(mats.amber).toBeDefined();
+    expect(stateMaterial(mats, 'objective')).toBe(mats.amber);
+  });
+
+  it('shows the closed exit door in amber', () => {
+    const exit = new Simulation().rooms[0].objects.find((o) => o.role === 'exit');
+    const ctx = viewCtx();
+    const view = createObjectView(exit, ctx);
+    view.update(0, 1, 1 / 60);
+    for (const m of view.indicators) expect(m.material).toBe(ctx.mats.amber);
+  });
+
+  it('shows a ready energy node, its core and its light in amber', () => {
+    const node = new Simulation().rooms[0].nodes.find((n) => n.objective);
+    node.enabled = true;
+    const ctx = viewCtx();
+    const view = createObjectView(node, ctx);
+    view.update(0, 1, 1 / 60);
+    for (const part of [view.ring, view.cage, view.cage2]) expect(part.material).toBe(ctx.mats.amber);
+    expect(view.core.material.uniforms.uColor.value.getHex()).toBe(amber.getHex());
+    expect(view.cone.material.uniforms.uColor.value.getHex()).toBe(amber.getHex());
+  });
+
+  it('never draws lasers, node lights or furnaces with additive blending', () => {
+    const sim = new Simulation();
+    const lasers = sim.rooms.flatMap((r) => r.lasers);
+    const sheet = lasers.find((l) => l.box.max[1] - l.box.min[1] > 0.6);
+    const beam = lasers.find((l) => l.box.max[1] - l.box.min[1] <= 0.6);
+    const node = sim.rooms[0].nodes[0];
+    const furnace = sim.rooms.flatMap((r) => r.objects).find((o) => o.constructor.name === 'EchoFurnace');
+    for (const obj of [sheet, beam, node, furnace]) {
+      expect(obj).toBeDefined();
+      createObjectView(obj, viewCtx()).group.traverse((o) => {
+        if (o.isMesh) expect(o.material.blending, obj.constructor.name).not.toBe(THREE.AdditiveBlending);
+      });
+    }
   });
 });
 

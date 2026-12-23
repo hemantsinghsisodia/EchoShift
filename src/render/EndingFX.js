@@ -49,7 +49,7 @@ export class EndingFX {
   apply(power, emergency, time) {
     this.lightRig.power = power;
     this.lightRig.emergency = emergency;
-    for (const key of ['blue', 'blueDim', 'green', 'white', 'purple', 'cyan', 'wireOn', 'wireOff']) {
+    for (const key of ['blue', 'blueDim', 'green', 'amber', 'purple', 'cyan', 'wireOn', 'wireOff']) {
       const m = this.mats[key];
       m.color.copy(m.userData.baseColor).multiplyScalar(Math.max(0.3, power));
     }

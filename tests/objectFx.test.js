@@ -60,7 +60,7 @@ describe('laser emitters', () => {
 });
 
 describe('energy materials', () => {
-  it('cores are opaque and flames are additive soft columns', () => {
+  it('cores are opaque and flames are translucent soft columns', () => {
     const core = createEnergyMaterial(COLORS.red, { kind: 'core' });
     const flame = createEnergyMaterial(COLORS.red, { kind: 'flame' });
     expect(core.transparent).toBe(false);
@@ -80,7 +80,7 @@ describe('energy materials', () => {
 
   it('exposes a core and a flame per state colour, all HDR hot (above the bloom threshold)', () => {
     const set = createEnergyMaterials(COLORS);
-    expect(Object.keys(set).sort()).toEqual(['blue', 'green', 'red', 'white']);
+    expect(Object.keys(set).sort()).toEqual(['amber', 'blue', 'green', 'red']);
     for (const pair of Object.values(set)) {
       expect(pair.core.uniforms.uHot.value).toBeGreaterThan(2);
       expect(pair.flame.uniforms.uHot.value).toBeGreaterThan(2);

@@ -58,6 +58,8 @@ export const COLORS = {
   green: 0x27ff8a,
   red: 0xff2a3a,
   white: 0xeef6ff,
+  /** The objective: exit doors and energy nodes ready to charge. */
+  amber: 0xffb020,
   purple: 0xa55bff,
   cyan: 0x5fe3ff,
 };

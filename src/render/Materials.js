@@ -365,7 +365,7 @@ export function createMaterials(tier = null) {
     green: glow(COLORS.green, 1.35),
     red: glow(COLORS.red, 1.9),
     redDim: glow(COLORS.red, 0.75),
-    white: glow(COLORS.white, 2.0),
+    amber: glow(COLORS.amber, 2.0),
     purple: glow(COLORS.purple, 2.0),
     cyan: glow(COLORS.cyan, 1.8),
     off: glow(0x1a2233, 1),
@@ -382,7 +382,7 @@ export function stateMaterial(mats, state) {
     case 'danger':
       return mats.red;
     case 'objective':
-      return mats.white;
+      return mats.amber;
     case 'off':
       return mats.off;
     default:

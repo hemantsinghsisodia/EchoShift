@@ -5,6 +5,7 @@
   --green: #27ff8a;
   --red: #ff2a3a;
   --white: #eef6ff;
+  --amber: #ffb020;
   --glass: rgba(8, 12, 26, 0.62);
   --glass-edge: rgba(90, 160, 255, 0.35);
   --font: 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -216,7 +217,7 @@ html, body {
 .c-blue { background: var(--blue-dim); box-shadow: 0 0 10px var(--blue-dim); }
 .c-green { background: var(--green); box-shadow: 0 0 10px var(--green); }
 .c-red { background: var(--red); box-shadow: 0 0 10px var(--red); }
-.c-white { background: var(--white); box-shadow: 0 0 10px var(--white); }
+.c-amber { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
 
 .slider { display: grid; grid-template-columns: 1fr 160px 48px; align-items: center; gap: 12px; padding: 10px 0; font-size: 13px; letter-spacing: 0.2em; }
 .slider output { font-family: var(--mono); color: var(--blue); text-align: right; }

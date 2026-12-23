@@ -3,7 +3,7 @@ const DESKTOP_STEPS = [
   { text: 'Hold <b>SHIFT</b> to sprint. Press <b>SPACE</b> to jump.' },
   { text: 'Stand on the glowing <em>pressure plate</em> and watch the <em>ECHO CYCLE</em> timer (top right).' },
   { text: 'That hologram is your <em>Echo</em>. It repeats your last 15 seconds, then holds its final position. Let it hold the plate while you go through the gate.' },
-  { text: 'Look at the <em>white energy node</em> and press <b>E</b> to charge it.' },
+  { text: 'Look at the <em>amber energy node</em> and press <b>E</b> to charge it.' },
   { text: 'Room clear. The exit is open. Press <b>R</b> any time to restart a room if you get stuck.' },
 ];
 
@@ -12,7 +12,7 @@ const TOUCH_STEPS = [
   { text: 'Tap <b>SPRINT</b> to run. Tap <b>JUMP</b> to jump.' },
   { text: 'Stand on the glowing <em>pressure plate</em> and watch the <em>ECHO CYCLE</em> timer (top right).' },
   { text: 'That hologram is your <em>Echo</em>. It repeats your last 15 seconds, then holds its final position. Let it hold the plate while you go through the gate.' },
-  { text: 'Look at the <em>white energy node</em> and tap <b>USE</b> to charge it.' },
+  { text: 'Look at the <em>amber energy node</em> and tap <b>USE</b> to charge it.' },
   { text: 'Room clear. The exit is open. Tap <b>RESTART</b> any time to restart a room if you get stuck.' },
 ];
 

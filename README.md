@@ -2,7 +2,7 @@
 
 A first-person puzzle game built with Three.js. Everything you do is recorded, and every 15 seconds an **Echo** of you appears and repeats those exact actions. Cooperate with your past selves to get through 8 laboratory rooms and escape.
 
-No backend. The geometry, shaders, music and sound effects are generated in code; the Echo character and the lab props are GLB models, and the metal floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Credits).
+No backend. The geometry, shaders, music and sound effects are generated in code; the Echo character and the lab props are GLB models, and the floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Credits).
 
 ## Requirements
 
@@ -54,8 +54,8 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 Notes:
 
 - Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
-- Thin glowing strips (neon trims, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so with SMAA as the only anti-aliasing they fade out with distance instead of breaking into dashes.
-- All lit surfaces share a baked, per-room environment map for reflections; the floor, walls and props are dark so the neon emissives (which are HDR and drive the bloom) carry the colour.
+- Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so with SMAA as the only anti-aliasing they fade out with distance instead of breaking into dashes.
+- All lit surfaces share a baked, per-room environment map for reflections. The lab is bright (white walls, pale floor, ceiling lamps), so colour carries meaning: lasers, plates and objectives are saturated HDR colours drawn with normal blending, and their emissives drive the bloom.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
 
 ## Play on mobile
@@ -82,7 +82,7 @@ Deploy on Vercel by importing this repo. Use the Vite preset: build command `npm
 - When the replay ends, the Echo **holds its final position**, so it keeps plates pressed for you.
 - Each room has an Echo limit. When a new Echo would go over the limit, the oldest one dissolves.
 - Echoes can't be hurt by lasers, but a door closing on one collapses it (a paradox).
-- Colours: blue means inactive, green activated, red dangerous and white is the objective.
+- Colours: blue means inactive, green activated, red dangerous and amber is the objective.
 
 ## Echo abilities
 

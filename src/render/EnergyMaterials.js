@@ -37,14 +37,15 @@ const CORE_FRAGMENT = /* glsl */ `
     float core = pow(ndv, 5.0);
     float rim = pow(1.0 - ndv, 1.6);
     float flick = 0.9 + 0.1 * sin(uTime * uPulse + vSeed * 40.0) + 0.04 * sin(uTime * 23.0 + vSeed * 9.0);
-    vec3 hot = mix(uColor * 0.8, mix(vec3(1.0), uColor, 0.3) * uHot, core);
+    // The centre stays mostly coloured: a white-hot one is lost against a pale wall.
+    vec3 hot = mix(uColor * 0.8, mix(vec3(1.0), uColor, 0.8) * uHot, core);
     vec3 col = (hot + uColor * rim * 1.1) * flick;
     gl_FragColor = vec4(col * uPower, 1.0);
   }
 `;
 
 /**
- * Flame / energy column: additive, fading out toward the tip and the silhouette, white-hot at the
+ * Flame / energy column: translucent, fading out toward the tip and the silhouette, hot at the
  * base and coloured further up, with a travelling flicker. Meant for tall thin shapes whose local
  * Y runs 0..1 along their height.
  */
@@ -64,14 +65,14 @@ const FLAME_FRAGMENT = /* glsl */ `
     float lick = 0.5 + 0.5 * sin(uTime * uPulse - t * 7.0 + vSeed * 31.0);
     float body = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.35 + 0.35 * lick, 1.0, t));
     float a = body * pow(ndv, 1.1) * (0.75 + 0.5 * lick);
-    vec3 col = mix(uColor * 0.85, mix(vec3(1.0), uColor, 0.4) * uHot, pow(1.0 - t, 5.0) * ndv);
-    gl_FragColor = vec4(col * a * uPower, a * uPower);
+    vec3 col = mix(uColor * 1.6, mix(vec3(1.0), uColor, 0.7) * uHot, pow(1.0 - t, 5.0) * ndv);
+    gl_FragColor = vec4(col * uPower, min(a, 1.0));
   }
 `;
 
 /**
- * Unlit HDR energy material. `kind` 'core' is opaque (orbs, vortex cores), 'flame' is additive and
- * soft (columns of fire/plasma). `hot` is the peak HDR value of the white-hot part.
+ * Unlit HDR energy material. `kind` 'core' is opaque (orbs, vortex cores), 'flame' is translucent and
+ * soft (columns of fire/plasma). `hot` is the peak HDR value of the hot part.
  */
 export function createEnergyMaterial(hex, { kind = 'core', hot = 4, pulse = 8 } = {}) {
   const flame = kind === 'flame';
@@ -85,7 +86,7 @@ export function createEnergyMaterial(hex, { kind = 'core', hot = 4, pulse = 8 } 
     vertexShader: VERTEX,
     fragmentShader: flame ? FLAME_FRAGMENT : CORE_FRAGMENT,
     transparent: flame,
-    blending: flame ? THREE.AdditiveBlending : THREE.NormalBlending,
+    blending: THREE.NormalBlending,
     depthWrite: !flame,
     side: flame ? THREE.DoubleSide : THREE.FrontSide,
   });
@@ -154,7 +155,7 @@ export function createEnergyMaterials(colors) {
   return {
     red: make(colors.red, 2.6),
     green: make(colors.green, 2.4),
-    white: make(colors.white, 3.2),
+    amber: make(colors.amber, 2.4),
     blue: make(colors.blue, 2.8),
   };
 }

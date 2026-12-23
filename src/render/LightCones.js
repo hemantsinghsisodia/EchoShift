@@ -34,9 +34,11 @@ export function setConeResolution(width, height) {
 /**
  * Fake volumetric light: an open additive cone that fades toward its base and its silhouette edges.
  * `softGain` multiplies the intensity on soft (Medium+) tiers, where the shaft is also noisy and depth-faded.
+ * `tint` blends the colour over the background instead of adding it, so the shaft shows against bright walls.
  */
-export function createConeMaterial(color, intensity = 0.2, softGain = 4) {
+export function createConeMaterial(color, intensity = 0.2, softGain = 4, { tint = false } = {}) {
   return new THREE.ShaderMaterial({
+    defines: tint ? { CONE_TINT: '' } : {},
     uniforms: {
       uColor: { value: new THREE.Color(color) },
       uIntensity: { value: intensity },
@@ -111,11 +113,15 @@ export function createConeMaterial(color, intensity = 0.2, softGain = 4) {
             a *= smoothstep(0.0, uSoftDist, sceneZ - vViewZ);
           }
         }
-        gl_FragColor = vec4(uColor * a, a);
+        #ifdef CONE_TINT
+          gl_FragColor = vec4(uColor, min(a, 0.6));
+        #else
+          gl_FragColor = vec4(uColor * a, a);
+        #endif
       }
     `,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    blending: tint ? THREE.NormalBlending : THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });

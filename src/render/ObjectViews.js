@@ -173,7 +173,7 @@ class DoorView {
     const o = this.obj;
     if (o.sealed || o.locked) return this.mats.red;
     if (!o.blocking) return this.mats.green;
-    if (o.role === 'exit') return this.mats.white;
+    if (o.role === 'exit') return this.mats.amber;
     return o.wantOpen ? this.mats.green : this.mats.blue;
   }
 
@@ -192,7 +192,7 @@ class DoorView {
     if (moving) {
       this.sweepMat.uniforms.uProgress.value = k;
       this.sweepMat.uniforms.uAmount.value = sweep;
-      this.sweepMat.uniforms.uColor.value.set(o.sealed || o.locked ? COLORS.red : mat === this.mats.white ? COLORS.white : COLORS.cyan);
+      this.sweepMat.uniforms.uColor.value.set(o.sealed || o.locked ? COLORS.red : mat === this.mats.amber ? COLORS.amber : COLORS.cyan);
     }
   }
 }
@@ -236,13 +236,24 @@ class PlatformView {
   }
 }
 
+/**
+ * Lasers are drawn with normal blending and real alpha: additive light disappears against pale walls. Their
+ * colour is HDR (above the bloom threshold) so the lines still glow.
+ */
+const laserShader = ({ uniforms, vertexShader, fragmentShader, side = THREE.FrontSide }) =>
+  new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, side, transparent: true, depthWrite: false });
+
+const redUniforms = (extra = {}) => ({ uTime: { value: 0 }, uColor: { value: new THREE.Color(COLORS.red) }, ...extra });
+
+const UV_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+`;
+
 const laserSheetMaterial = () =>
-  new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uOn: { value: 1 }, uColor: { value: new THREE.Color(COLORS.red) }, uLines: { value: 10 } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-    `,
+  laserShader({
+    uniforms: redUniforms({ uOn: { value: 1 }, uLines: { value: 10 } }),
+    vertexShader: UV_VERTEX,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uOn;
@@ -252,25 +263,20 @@ const laserSheetMaterial = () =>
       void main() {
         float lines = pow(abs(sin(vUv.y * 3.14159 * uLines)), 40.0);
         float scan = 0.5 + 0.5 * sin(vUv.x * 30.0 - uTime * 8.0);
-        float flick = 0.85 + 0.15 * sin(uTime * 41.0);
-        float a = (0.05 + 0.03 * scan + lines * 1.1) * flick * uOn;
-        gl_FragColor = vec4(uColor * a * 3.0, a);
+        float flick = 0.9 + 0.1 * sin(uTime * 41.0);
+        float a = clamp((0.05 + 0.04 * scan + lines * 0.95) * flick, 0.0, 1.0) * uOn;
+        vec3 col = mix(uColor * 3.0, vec3(3.2, 1.0, 0.8), pow(lines, 8.0));
+        gl_FragColor = vec4(col, a);
       }
     `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
 
 /** Soft glow around a sheet laser: gaussian falloff plus a slow rising shimmer, like air heated by the beam. */
 const laserHaloMaterial = () =>
-  new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(COLORS.red) } },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-    `,
+  laserShader({
+    uniforms: redUniforms(),
+    vertexShader: UV_VERTEX,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uColor;
@@ -281,14 +287,42 @@ const laserHaloMaterial = () =>
         float end = smoothstep(0.0, 0.04, vUv.x) * (1.0 - smoothstep(0.96, 1.0, vUv.x));
         float haze = 0.5 + 0.5 * sin(vUv.x * 47.0 + sin(vUv.y * 9.0 - uTime * 2.2) * 2.5 - uTime * 1.4);
         haze *= 0.5 + 0.5 * sin(vUv.y * 21.0 - uTime * 3.1 + vUv.x * 6.0);
-        float a = edge * end * (0.1 + 0.11 * haze);
-        gl_FragColor = vec4(uColor * a * 2.0, a);
+        gl_FragColor = vec4(uColor * 1.5, edge * end * (0.07 + 0.09 * haze));
       }
     `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+  });
+
+const BEAM_VERTEX = /* glsl */ `
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+/** A thin beam: a near-opaque red core with a hot centre line, or (halo) a soft red sleeve around it. */
+const laserBeamMaterial = (halo) =>
+  laserShader({
+    uniforms: redUniforms({ uGain: { value: 1 } }),
+    vertexShader: BEAM_VERTEX,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uGain;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float facing = abs(dot(normalize(vN), normalize(vV)));
+        ${
+          halo
+            ? 'gl_FragColor = vec4(uColor * 1.6 * uGain, pow(facing, 1.5) * 0.35);'
+            : 'gl_FragColor = vec4(mix(uColor * 3.0, vec3(3.2, 1.2, 1.0), pow(facing, 6.0)), 0.97);'
+        }
+      }
+    `,
   });
 
 class LaserView {
@@ -330,9 +364,8 @@ class LaserView {
       this.group.add(halo);
       this.beams.push(halo);
     } else {
-      this.mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.red).multiplyScalar(4), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-      this.haloBase = new THREE.Color(COLORS.red).multiplyScalar(0.7);
-      this.haloMat = new THREE.MeshBasicMaterial({ color: this.haloBase.clone(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      this.mat = laserBeamMaterial(false);
+      this.haloMat = laserBeamMaterial(true);
       const core = mesh(geos.cylinderLow, this.mat, 0.035, len, 0.035);
       const halo = mesh(geos.cylinderLow, this.haloMat, 0.14, len, 0.14);
       this.halo = halo;
@@ -379,13 +412,13 @@ class LaserView {
     const o = this.obj;
     const on = o.active;
     for (const b of this.beams) b.visible = on;
-    if (this.mat.uniforms) this.mat.uniforms.uTime.value = time;
-    if (this.haloMat?.uniforms) this.haloMat.uniforms.uTime.value = time;
+    this.mat.uniforms.uTime.value = time;
+    this.haloMat.uniforms.uTime.value = time;
     if (this.halo && on) {
       // Heat shimmer on the thin beam: the halo breathes in width and brightness.
       const w = 0.14 + 0.035 * Math.sin(time * 9 + this.seed) + 0.02 * Math.sin(time * 23);
       this.halo.scale.set(w, this.haloLen, w);
-      this.haloMat.color.copy(this.haloBase).multiplyScalar(0.85 + 0.25 * Math.sin(time * 17 + 1.3));
+      this.haloMat.uniforms.uGain.value = 0.85 + 0.25 * Math.sin(time * 17 + 1.3);
     }
     if (on && dt) this.emitSparks(dt);
     const warning = o.pulse && !on && o.pulseRemaining() < 0.45 && Math.sin(time * 40) > 0;
@@ -446,7 +479,7 @@ class FurnaceView {
 }
 
 class NodeView {
-  constructor(obj, { mats, geos, coneWhite, coneGreen, energy }) {
+  constructor(obj, { mats, geos, coneAmber, coneGreen, energy }) {
     this.obj = obj;
     this.mats = mats;
     this.energy = energy;
@@ -457,27 +490,27 @@ class NodeView {
     ped.position.y = 0.4;
     const cap = mesh(geos.cylinder, mats.metalDark, 1.0 * k, 0.08, 1.0 * k);
     cap.position.y = 0.84;
-    this.ring = mesh(geos.torus, mats.white, 0.95 * k, 0.95 * k, 0.95 * k);
+    this.ring = mesh(geos.torus, mats.amber, 0.95 * k, 0.95 * k, 0.95 * k);
     this.ring.rotation.x = Math.PI / 2;
     this.ring.position.y = 0.88;
-    this.core = mesh(geos.octa, energy.white.core, 0.6 * k, 0.88 * k, 0.6 * k);
+    this.core = mesh(geos.octa, energy.amber.core, 0.6 * k, 0.88 * k, 0.6 * k);
     this.core.position.y = 1.5;
-    this.cage = mesh(geos.torus, mats.white, 0.9 * k, 0.9 * k, 0.9 * k);
+    this.cage = mesh(geos.torus, mats.amber, 0.9 * k, 0.9 * k, 0.9 * k);
     this.cage.position.y = 1.5;
-    this.cage2 = mesh(geos.torus, mats.white, 0.75 * k, 0.75 * k, 0.75 * k);
+    this.cage2 = mesh(geos.torus, mats.amber, 0.75 * k, 0.75 * k, 0.75 * k);
     this.cage2.position.y = 1.5;
     this.group.add(ped, cap, this.ring, this.core, this.cage, this.cage2);
     const top = obj.room.h;
-    this.cone = createLightCone(geos, coneWhite, { x: 0, y: top - obj.pos.y, z: 0 }, top - obj.pos.y - 0.8, 0.9);
+    this.cone = createLightCone(geos, coneAmber, { x: 0, y: top - obj.pos.y, z: 0 }, top - obj.pos.y - 0.8, 0.9);
     this.coneGreen = createLightCone(geos, coneGreen, { x: 0, y: top - obj.pos.y, z: 0 }, top - obj.pos.y - 0.8, 0.9);
     this.group.add(this.cone, this.coneGreen);
   }
 
   update(time) {
     const o = this.obj;
-    const mat = o.activated ? this.mats.green : o.enabled ? this.mats.white : this.mats.blue;
+    const mat = o.activated ? this.mats.green : o.enabled ? this.mats.amber : this.mats.blue;
     this.ring.material = mat;
-    this.core.material = (o.activated ? this.energy.green : o.enabled ? this.energy.white : this.energy.blue).core;
+    this.core.material = (o.activated ? this.energy.green : o.enabled ? this.energy.amber : this.energy.blue).core;
     this.cage.material = mat;
     this.cage2.material = mat;
     const speed = o.activated ? 2.5 : 0.8;
@@ -563,9 +596,11 @@ export function createWireView(room, ctx) {
 }
 
 export function createNodeConeMaterials() {
+  // Tinted shafts, not added light: they have to show against pale walls.
+  const shaft = (color, intensity) => createConeMaterial(color, intensity, 2, { tint: true });
   return {
-    coneWhite: createConeMaterial(COLORS.white, 0.16),
-    coneGreen: createConeMaterial(COLORS.green, 0.07),
-    coneRed: createConeMaterial(COLORS.red, 0.14),
+    coneAmber: shaft(COLORS.amber, 0.22),
+    coneGreen: shaft(COLORS.green, 0.12),
+    coneRed: shaft(COLORS.red, 0.18),
   };
 }

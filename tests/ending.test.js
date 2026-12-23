@@ -51,7 +51,7 @@ describe('ending visuals', () => {
     return { color, userData: { baseColor: color.clone() } };
   };
   const build = () => {
-    const keys = ['blue', 'blueDim', 'green', 'white', 'purple', 'cyan', 'wireOn', 'wireOff', 'neon'];
+    const keys = ['blue', 'blueDim', 'green', 'amber', 'purple', 'cyan', 'wireOn', 'wireOff', 'neon'];
     const stubs = {
       lightRig: { power: 1, emergency: 0 },
       mats: Object.fromEntries(keys.map((k) => [k, material()])),

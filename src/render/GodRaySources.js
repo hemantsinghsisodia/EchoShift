@@ -12,7 +12,7 @@ export function pickGodRaySource(room) {
   }
   if (room.cfg.decor?.theme === 'reactor') {
     const core = room.objects.find((o) => o.type === 'node' && o.objective);
-    if (core) return { shape: 'sphere', x: core.pos.x, y: core.pos.y + 1.5, z: core.pos.z, radius: 0.36, color: 0xd9c4ff, strength: 0.7 };
+    if (core) return { shape: 'sphere', x: core.pos.x, y: core.pos.y + 1.5, z: core.pos.z, radius: 0.36, color: COLORS.amber, strength: 0.7 };
   }
   return null;
 }

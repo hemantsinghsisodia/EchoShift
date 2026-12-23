@@ -205,7 +205,7 @@ export function buildLabGeometry(sim, mats, geos) {
       group.add(sign);
       info.signs.push(sign);
     } else {
-      const signMat = makeSign(['EXIT', 'SURFACE ACCESS'], '#eef6ff');
+      const signMat = makeSign(['EXIT', 'SURFACE ACCESS'], '#ffb020');
       const sign = new THREE.Mesh(geos.plane, signMat);
       sign.scale.set(2.4, 0.6, 1);
       sign.position.set(room.origin.x, 4.2, minZ + 0.22);

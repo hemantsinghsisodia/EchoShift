@@ -37,16 +37,19 @@ export class EchoFx {
     this.budget = fxBudget(quality);
     this.floor = null;
     this.points = null;
+    this.ground = 1;
     if (preview) return;
     this._buildFloor(look);
     this._buildParticles(look);
   }
 
-  update({ dt, frozen, dissolve, time }) {
+  update({ dt, frozen, dissolve, time, grounded = true }) {
     if (this.preview) return;
     this._stepParticles(dt, dissolve, frozen);
+    // The pool belongs to the floor: it goes while the Echo is in the air, rather than floating along under its feet.
+    this.ground = THREE.MathUtils.clamp(this.ground + (grounded ? dt : -dt) * 10, 0, 1);
     const floor = this.floor.material.uniforms;
-    floor.uOpacity.value = dissolve;
+    floor.uOpacity.value = dissolve * this.ground;
     floor.uRing.value = 0.8 + (frozen ? 0 : 0.03 * Math.sin(time * 2.4));
   }
 

@@ -394,7 +394,7 @@ export class EchoView {
       this.ghosts.record(dt, { speed, swapped: swapped || rewound, frozen });
       this.ghosts.update(dissolve);
     }
-    this.fx.update({ dt, frozen, dissolve, time });
+    this.fx.update({ dt, frozen, dissolve, time, grounded: e.grounded !== false });
   }
 
   dispose() {
@@ -450,6 +450,7 @@ function makeBadge(n, look) {
   g.fillText(`E${n}`, 64, 34);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+  // It writes depth, so that beams and glass behind it (drawn after it) do not paint over the number.
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.05 });
   return new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.17), mat);
 }

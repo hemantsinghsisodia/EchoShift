@@ -49,6 +49,9 @@ export class SceneView {
     this.scene = renderer.scene;
     this.camera = renderer.camera;
     this.mats = createMaterials(renderer.tier);
+    // Refracting glass is drawn before everything see-through, and an Echo behind a pane is see-through: had the pane
+    // written depth, the Echo would be cut away and the player could not watch it through the glass.
+    if (this.mats.glass.transmission > 0) this.mats.glass.depthWrite = false;
     // The groove fade costs one extra normal-map fetch per floor pixel; the lowest tier (mobile) skips it.
     applyFloorReflection(this.mats.floor, renderer.floorReflector, { softGrooves: renderer.tier.name !== 'low' });
     renderer.labEnv.bind(Object.values(this.mats).filter((m) => m.isMeshStandardMaterial));

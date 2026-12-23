@@ -14,4 +14,20 @@ describe('echo hologram effects', () => {
     low.dispose();
     high.dispose();
   });
+
+  it('takes its floor pool away while the Echo is in the air', () => {
+    const group = new THREE.Group();
+    const fx = new EchoFx(group, echoLook(1), 'high');
+    const pool = group.getObjectByName('echoFloor').material.uniforms.uOpacity;
+    const run = (grounded) => {
+      for (let i = 0; i < 30; i++) fx.update({ dt: 1 / 60, frozen: false, dissolve: 1, time: i / 60, grounded });
+    };
+    run(true);
+    expect(pool.value).toBe(1);
+    run(false);
+    expect(pool.value).toBe(0);
+    run(true);
+    expect(pool.value).toBe(1);
+    fx.dispose();
+  });
 });

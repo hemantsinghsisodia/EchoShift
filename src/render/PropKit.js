@@ -6,6 +6,9 @@ import { COLORS } from '../core/config.js';
 /** Material names in lab_kit.glb, and the per-vertex kind the shared kit material reads each one as. */
 export const KIT_KINDS = { Kit_Metal: 0, Kit_Paint: 1, Kit_Emissive: 2, Kit_Brass: 3, Kit_Steel: 4, Kit_Orange: 5, Kit_State: 6 };
 
+/** How much of the room's accent the off-white paint picks up. More than this turns cabinets lilac beside the walls. */
+const PAINT_TINT = 0.03;
+
 /** What each kind looks like, in kind order: linear colour, roughness, metalness. */
 const LOOK = [
   { color: [0.024, 0.028, 0.037], roughness: 0.45, metalness: 0.6 }, // charcoal metal
@@ -97,7 +100,7 @@ const KIT_TABLES = /* glsl */ `
 /**
  * The one material for every solid kit part: the vertex kind picks colour, roughness and metalness, and the baked
  * shading darkens the colour and the reflections. With `instancedAccent` the instance colour is the room's accent,
- * which tints the paint a little and lights the screens; without it the screens are cyan.
+ * which barely tints the paint and lights the screens; without it the screens are cyan.
  * Bind it to the lab environment so its reflections follow the lab's power.
  */
 export function createKitMaterial({ instancedAccent = false } = {}) {
@@ -131,7 +134,7 @@ export function createKitMaterial({ instancedAccent = false } = {}) {
         ${accent}
         int kitKind = int(vKind + 0.5);
         diffuseColor.rgb = KIT_COLOR[kitKind];
-        ${instancedAccent ? `if (kitKind == ${KIT_KINDS.Kit_Paint}) diffuseColor.rgb = mix(diffuseColor.rgb, accent, 0.1);` : ''}
+        ${instancedAccent ? `if (kitKind == ${KIT_KINDS.Kit_Paint}) diffuseColor.rgb = mix(diffuseColor.rgb, accent, ${float(PAINT_TINT)});` : ''}
         if (kitKind == ${KIT_KINDS.Kit_Emissive}) diffuseColor.rgb = accent * 0.2;
         diffuseColor.rgb *= vShade;`,
       )

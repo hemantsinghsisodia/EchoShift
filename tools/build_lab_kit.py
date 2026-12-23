@@ -791,34 +791,39 @@ LENS_Y = 0.30  # the height of room 6's low beam, so the beam leaves the middle 
 
 @part('laser_post_low', ground='floor')
 def laser_post_low(g):
-    prism(g, 'metal', octagon(0.16, 0.16, 0.028), 'y', 0, 0.055, bevel=0.017, skip={'cap0'})
+    prism(g, 'metal', octagon(0.16, 0.16, 0.03), 'y', 0, 0.052, bevel=0.017, skip={'cap0'})
     for x in (-0.113, 0.113):
         for z in (-0.113, 0.113):
-            hexhead(g, (x, 0.055, z), 'y', r=0.031, h=0.015)
-    # One slim column from the foot to the cap, with a channel down the front.
+            hexhead(g, (x, 0.052, z), 'y', r=0.031, h=0.015)
+    # A short column with a channel down the front, widening into the head.
     column = [(-0.072, -0.064), (0.064, -0.064), (0.064, -0.042), (0.044, -0.028), (0.044, 0.028), (0.064, 0.042),
               (0.064, 0.064), (-0.072, 0.064)]
-    prism(g, 'metal', column, 'y', 0.035, 0.575, bevel=0.009, skip={'cap0', 'cap1'})
-    # The lens head is wider than the column and sits at the height of the low beam, its edges cut back.
-    head = [(-0.09, 0.205), (0.064, 0.205), (0.09, 0.231), (0.09, 0.392), (0.056, 0.428), (-0.06, 0.428), (-0.09, 0.398)]
-    prism(g, 'metal', head, 'z', -0.094, 0.094, bevel=0.012, skip={'s0'})  # no underside: never seen
-    cap = [(-0.084, 0.558), (0.076, 0.558), (0.076, 0.592), (0.048, 0.62), (-0.056, 0.62), (-0.084, 0.592)]
-    prism(g, 'metal', cap, 'z', -0.076, 0.076, bevel=0.01, skip={'s0'})
-    lathe(g, 'brass', [(0.066, 0.09), (0.062, 0.108), (0.05, 0.112), (0.038, 0.098)], 12, (0, LENS_Y, 0), 'x', smooth=60)
-    lathe(g, 'metal', [(0.04, 0.096), (0, 0.096)], 12, (0, LENS_Y, 0), 'x')
-    for y in (-0.064, 0.068):
-        for z in (-0.069, 0.069):
-            stud(g, (0.09, LENS_Y + y, z), 'x', r=0.016, h=0.01)
-    # Louvres on both sides of the column: each slat leans out at the top and throws a shadow under it.
+    prism(g, 'metal', column, 'y', 0.032, 0.19, bevel=0.009, skip={'cap0', 'cap1'})
+    hexa(g, 'metal', [(-0.072, 0.158, -0.064), (0.064, 0.158, -0.064), (0.064, 0.158, 0.064), (-0.072, 0.158, 0.064)],
+         [(-0.078, 0.206, -0.097), (0.078, 0.206, -0.097), (0.078, 0.206, 0.097), (-0.078, 0.206, 0.097)],
+         bevel=0, skip={'-y', '+y'})
+    # The head: the whole lens block, its top edges cut back, with a brass plate on top to catch the eye.
+    head = [(-0.09, 0.197), (0.09, 0.197), (0.09, 0.4), (0.062, 0.43), (-0.062, 0.43), (-0.09, 0.4)]
+    prism(g, 'metal', head, 'z', -0.11, 0.11, bevel=0.012, skip={'s0'})
+    quad(g, 'brass', (-0.044, 0.4312, -0.078), (0.044, 0.4312, -0.078), (0.044, 0.4312, 0.078), (-0.044, 0.4312, 0.078),
+         (0, 1, 0))
     for side in (-1, 1):
-        for y in (0.098, 0.133, 0.168, 0.462, 0.497):
-            quad(g, 'metal', (-0.048, y - 0.012, side * 0.0645), (0.032, y - 0.012, side * 0.0645),
-                 (0.032, y + 0.008, side * 0.081), (-0.048, y + 0.008, side * 0.081), (0, -0.62, side * 0.78))
+        quad(g, 'brass', (-0.074, 0.358, side * 0.1112), (0.074, 0.358, side * 0.1112), (0.074, 0.384, side * 0.1112),
+             (-0.074, 0.384, side * 0.1112), (0, 0, side))
+        # Louvres on the column: each slat leans out at the top and throws a shadow under it.
+        for y in (0.078, 0.108, 0.138):
+            quad(g, 'metal', (-0.048, y - 0.011, side * 0.0645), (0.032, y - 0.011, side * 0.0645),
+                 (0.032, y + 0.007, side * 0.08), (-0.048, y + 0.007, side * 0.08), (0, -0.62, side * 0.78))
+    lathe(g, 'brass', [(0.08, 0.09), (0.075, 0.108), (0.061, 0.113), (0.048, 0.098)], 14, (0, LENS_Y, 0), 'x', smooth=60)
+    lathe(g, 'metal', [(0.05, 0.096), (0, 0.096)], 14, (0, LENS_Y, 0), 'x')
+    for y in (-0.078, 0.078):
+        for z in (-0.087, 0.087):
+            stud(g, (0.09, LENS_Y + y, z), 'x', r=0.015, h=0.01)
 
 
 @part('laser_lens_state', at=(0.096, LENS_Y, 0))
 def laser_lens_state(g):
-    lathe(g, 'state', [(0.039, 0), (0.028, 0.019), (0, 0.027)], 12, axis='x', smooth=70)
+    lathe(g, 'state', [(0.049, 0), (0.035, 0.022), (0, 0.031)], 14, axis='x', smooth=70)
 
 
 @part('laser_post_tall', ground='floor')
@@ -852,19 +857,19 @@ ORB_AT = (0, 1.42, 0)  # the ring's foot sits just over the base's collar
 
 @part('node_base', ground='floor')
 def node_base(g):
-    lathe(g, 'metal', [(0.448, 0), (0.448, 0.082), (0.422, 0.11), (0.33, 0.11)], 18)
+    lathe(g, 'metal', [(0.448, 0), (0.448, 0.082), (0.422, 0.11), (0.33, 0.11)], 22)
     for k in range(6):
         a = math.pi / 6 + k * math.pi / 3
         stud(g, (0.39 * math.cos(a), 0.11, 0.39 * math.sin(a)), 'y', r=0.03, h=0.018)
     # Off-white drum in panels, then the charcoal collar, a brass ring and the neck.
-    lathe(g, 'paint', [(0.35, 0.09), (0.35, 0.53)], 18)
+    lathe(g, 'paint', [(0.35, 0.09), (0.35, 0.53)], 22)
     for k in range(5):
         a = math.pi / 2 + (k + 0.5) * 2 * math.pi / 5
         out = (math.cos(a), 0, math.sin(a))
         decal(g, 'metal', (0.3525 * out[0], 0.315, 0.3525 * out[2]), out, (0, 1, 0), 0.016, 0.385)
-    lathe(g, 'metal', [(0.374, 0.52), (0.374, 0.61), (0.352, 0.634), (0.25, 0.634)], 18)
-    lathe(g, 'brass', [(0.256, 0.634), (0.256, 0.668), (0.234, 0.69), (0.14, 0.69)], 16)
-    lathe(g, 'metal', [(0.15, 0.69), (0.115, 0.735), (0.115, 0.9), (0, 0.9)], 10, smooth=40)
+    lathe(g, 'metal', [(0.374, 0.52), (0.374, 0.61), (0.352, 0.634), (0.25, 0.634)], 22)
+    lathe(g, 'brass', [(0.256, 0.634), (0.256, 0.668), (0.234, 0.69), (0.14, 0.69)], 20)
+    lathe(g, 'metal', [(0.15, 0.69), (0.115, 0.735), (0.115, 0.9), (0, 0.9)], 18, smooth=40)
 
 
 @part('node_ring', at=ORB_AT)
@@ -872,11 +877,11 @@ def node_ring(g):
     band = [(0.392, -0.022), (0.408, -0.038), (0.454, -0.038), (0.47, -0.022), (0.47, 0.022), (0.454, 0.038),
             (0.408, 0.038), (0.392, 0.022)]
     for a0, a1 in ((90, 256), (-76, 66)):
-        arc(g, 'brass', band, a0, a1, 10)
+        arc(g, 'brass', band, a0, a1, 16)
         # The dark measuring band inside (its outer side is hidden in the brass), with its ticks.
         inner = [(0.394, -0.024), (0.352, -0.024), (0.352, 0.024), (0.394, 0.024)]
         for p, q, normal in ((inner[0], inner[1], (0, -1)), (inner[1], inner[2], (-1, 0)), (inner[2], inner[3], (0, 1))):
-            angles = [math.radians(a0 + 1.5 + (a1 - a0 - 3) * i / 7) for i in range(8)]
+            angles = [math.radians(a0 + 1.5 + (a1 - a0 - 3) * i / 11) for i in range(12)]
             for t0, t1 in zip(angles, angles[1:]):
                 corners = []
                 for (r, z), a in ((p, t0), (p, t1), (q, t1), (q, t0)):
@@ -890,18 +895,18 @@ def node_ring(g):
                 decal(g, 'brass', out * 0.373 + Vector((0, 0, s * 0.0255)), (0, 0, s), out, 0.013, 0.03)
     # Side hinges: a charcoal knuckle and a brass barrel holding the orb's axle.
     for axis in ('x', '-x'):
-        lathe(g, 'metal', [(0.022, 0.29), (0.022, 0.362), (0.078, 0.362), (0.078, 0.408)], 8, axis=axis, smooth=30)
-        lathe(g, 'brass', [(0.076, 0.406), (0.076, 0.486), (0.056, 0.503), (0, 0.503)], 8, axis=axis)
+        lathe(g, 'metal', [(0.022, 0.29), (0.022, 0.362), (0.078, 0.362), (0.078, 0.408)], 14, axis=axis, smooth=30)
+        lathe(g, 'brass', [(0.076, 0.406), (0.076, 0.486), (0.056, 0.503), (0, 0.503)], 14, axis=axis)
     # Stem from the base up to the orb, with the brass cup it sits in.
-    lathe(g, 'metal', [(0.088, -0.53), (0.088, -0.355)], 10)
-    lathe(g, 'brass', [(0.092, -0.362), (0.114, -0.346), (0.114, -0.312), (0.064, -0.288)], 12, smooth=60)
+    lathe(g, 'metal', [(0.088, -0.53), (0.088, -0.355)], 16)
+    lathe(g, 'brass', [(0.092, -0.362), (0.114, -0.346), (0.114, -0.312), (0.064, -0.288)], 18, smooth=60)
 
 
 @part('node_orb', at=ORB_AT)
 def node_orb(g):
-    profile = [(0.3 * math.cos(a), 0.3 * math.sin(a)) for a in (math.radians(-90 + i * 180 / 10) for i in range(11))]
+    profile = [(0.3 * math.cos(a), 0.3 * math.sin(a)) for a in (math.radians(-90 + i * 180 / 12) for i in range(13))]
     profile[0], profile[-1] = (0, -0.3), (0, 0.3)
-    lathe(g, 'steel', profile, 18, smooth=80)
+    lathe(g, 'steel', profile, 22, smooth=80)
 
 
 # ---- furnace and platform -----------------------------------------------------------------------------------------
@@ -947,9 +952,9 @@ def platform_deck(g):
 
 @part('trim_roundel', ground='wall')
 def trim_roundel(g):
-    lathe(g, 'brass', [(0.225, 0), (0.222, 0.02), (0.21, 0.03), (0.182, 0.03), (0.172, 0.012)], 18, axis='z', smooth=60)
-    lathe(g, 'brass', [(0.104, 0), (0.1, 0.024), (0.066, 0.03), (0.058, 0.012)], 12, axis='z', smooth=60)
-    lathe(g, 'brass', [(0.047, 0), (0.044, 0.036), (0.03, 0.046), (0, 0.046)], 10, axis='z', smooth=60)
+    lathe(g, 'brass', [(0.225, 0), (0.222, 0.02), (0.21, 0.03), (0.182, 0.03), (0.172, 0.012)], 32, axis='z', smooth=60)
+    lathe(g, 'brass', [(0.104, 0), (0.1, 0.024), (0.066, 0.03), (0.058, 0.012)], 20, axis='z', smooth=60)
+    lathe(g, 'brass', [(0.047, 0), (0.044, 0.036), (0.03, 0.046), (0, 0.046)], 14, axis='z', smooth=60)
     for k in range(4):
         a = k * math.pi / 2
         u = Vector((math.cos(a), math.sin(a), 0))
@@ -979,8 +984,8 @@ def trim_bracket(g):
 def decor_pipe(g):
     at = (0, 0.45, 0.079)
 
-    def turned(mat, profile, seg=10, smooth=40):
-        lathe(g, mat, profile, seg, at, 'x', smooth=smooth, phase=math.pi / 10)
+    def turned(mat, profile, seg=16, smooth=40):
+        lathe(g, mat, profile, seg, at, 'x', smooth=smooth, phase=math.pi / 16)
 
     turned('paint', [(0.062, -0.14), (0.062, 0.14)])
     for s in (-1, 1):
@@ -989,14 +994,15 @@ def decor_pipe(g):
             return pts if s > 0 else pts[::-1]
 
         turned('brass', along([(0.067, 0.135), (0.067, 0.192)]))
-        turned('metal', along([(0.052, 0.188), (0.052, 0.232), (0.079, 0.232), (0.079, 0.306), (0.05, 0.306)]),
+        turned('metal', along([(0.05, 0.188), (0.05, 0.234), (0.079, 0.234), (0.079, 0.304), (0.046, 0.304)]),
                smooth=20)
-        turned('steel', along([(0.05, 0.302), (0.05, 0.362), (0.036, 0.362)]), smooth=20)
-        turned('metal', along([(0.037, 0.35), (0, 0.35)]))
-        for a in (-52, 0, 52):
-            r = math.radians(a)
-            stud(g, (s * 0.306, 0.45 + 0.065 * math.sin(r), 0.079 + 0.065 * math.cos(r)), 'x' if s > 0 else '-x',
-                 r=0.015, h=0.013)
+        turned('steel', along([(0.046, 0.3), (0.046, 0.362), (0.034, 0.362)]), smooth=20)
+        turned('metal', along([(0.035, 0.35), (0, 0.35)]))
+        for k in range(8):
+            a = math.pi / 8 + k * math.pi / 4
+            y, z = 0.45 + 0.0635 * math.sin(a), 0.079 + 0.0635 * math.cos(a)
+            for x, out in ((0.304, 1), (0.234, -1)):
+                stud(g, (s * x, y, z), 'x' if s * out > 0 else '-x', r=0.014, h=0.008, sides=5)
         box(g, 'metal', s * 0.21 - 0.02, s * 0.21 + 0.02, 0.41, 0.49, 0, 0.05, bevel=0, skip={'-z'})
     # The seams between the jacket's panels.
     for a in (34, -34):
@@ -1011,18 +1017,18 @@ def decor_elbow(g):
     bend = 0.11
     path = [(x, y, 0.02), (x, y, z - bend)]
     path += [(x + bend - bend * math.cos(a), y, z - bend + bend * math.sin(a))
-             for a in (math.radians(i * 22.5) for i in range(1, 5))]
+             for a in (math.radians(i * 18) for i in range(1, 6))]
     path += [(0.245, y, z)]
-    tube(g, 'steel', path, 0.052, 8, caps=False)
-    lathe(g, 'metal', [(0.09, 0), (0.09, 0.02), (0.076, 0.032), (0.05, 0.032)], 8, (x, y, 0), 'z', smooth=50)
-    for k in range(4):
-        a = math.pi / 4 + k * math.pi / 2
-        stud(g, (x + 0.07 * math.cos(a), y + 0.07 * math.sin(a), 0.031), 'z', r=0.013, h=0.01)
-    lathe(g, 'paint', [(0.068, -0.03), (0.068, 0.15)], 8, (0, y, z), 'x')
+    tube(g, 'steel', path, 0.052, 12, caps=False)
+    lathe(g, 'metal', [(0.09, 0), (0.09, 0.02), (0.076, 0.032), (0.05, 0.032)], 14, (x, y, 0), 'z', smooth=50)
+    for k in range(8):
+        a = math.pi / 8 + k * math.pi / 4
+        stud(g, (x + 0.071 * math.cos(a), y + 0.071 * math.sin(a), 0.031), 'z', r=0.013, h=0.007, sides=5)
+    lathe(g, 'paint', [(0.068, -0.03), (0.068, 0.15)], 14, (0, y, z), 'x')
     for bx in (-0.066, 0.168):
-        lathe(g, 'brass', [(0.052, bx - 0.022), (0.074, bx - 0.016), (0.074, bx + 0.022), (0.052, bx + 0.022)], 8,
+        lathe(g, 'brass', [(0.052, bx - 0.022), (0.074, bx - 0.016), (0.074, bx + 0.022), (0.052, bx + 0.022)], 14,
               (0, y, z), 'x', smooth=20)
-    lathe(g, 'metal', [(0.05, 0.235), (0.076, 0.246), (0.076, 0.292), (0.058, 0.308), (0, 0.308)], 8, (0, y, z), 'x',
+    lathe(g, 'metal', [(0.05, 0.235), (0.076, 0.246), (0.076, 0.292), (0.058, 0.308), (0, 0.308)], 14, (0, y, z), 'x',
           smooth=45)
 
 
@@ -1222,15 +1228,15 @@ def decor_crate(g):
 def decor_canister(g):
     at = (0, 0, 0.18)
 
-    def turned(mat, profile, smooth=50, seg=12):
+    def turned(mat, profile, smooth=50, seg=16):
         lathe(g, mat, profile, seg, at, smooth=smooth)
 
     turned('metal', [(0.174, 0), (0.174, 0.082), (0.145, 0.106)])
     turned('paint', [(0.15, 0.085), (0.15, 0.67), (0.12, 0.745), (0.06, 0.766)])
     for y in (0.17, 0.6):
         turned('brass', [(0.148, y), (0.162, y + 0.027), (0.148, y + 0.054)], smooth=80)
-    turned('metal', [(0.064, 0.762), (0.064, 0.822), (0.04, 0.822)], smooth=20, seg=10)
-    turned('brass', [(0.052, 0.818), (0.056, 0.872), (0.038, 0.9), (0, 0.9)], seg=10)
+    turned('metal', [(0.064, 0.762), (0.064, 0.822), (0.04, 0.822)], smooth=20, seg=16)
+    turned('brass', [(0.052, 0.818), (0.056, 0.872), (0.038, 0.9), (0, 0.9)], seg=16)
     box(g, 'metal', -0.042, 0.042, 0.27, 0.55, 0.305, 0.34, bevel=0, skip={'-z'})
     decal(g, 'emissive', (0, 0.41, 0.341), (0, 0, 1), (0, 1, 0), 0.036, 0.23)
 
@@ -1430,15 +1436,19 @@ def check_budgets(tris):
         ('door (assembled)', door, 1200),
         ('console with lever', switch, 1000),
         ('console with button and ten segments', button, 1000),
-        ('node', tris['node_base'] + tris['node_ring'] + tris['node_orb'], 1500),
+        ('node', tris['node_base'] + tris['node_ring'] + tris['node_orb'], 2200),
         ('plate', tris['plate_base'] + tris['plate_disc_state'] + tris['plate_line_state'], 700),
         ('laser_post_low with lens', tris['laser_post_low'] + tris['laser_lens_state'], 400),
         ('laser_post_tall', tris['laser_post_tall'], 400),
         ('decor_rack', tris['decor_rack'], 1000),
         ('decor_crate', tris['decor_crate'], 600),
-        ('decor_pipe', tris['decor_pipe'], 400),
+        ('decor_pipe', tris['decor_pipe'], 700),
+        ('decor_elbow', tris['decor_elbow'], 600),
+        ('decor_canister', tris['decor_canister'], 500),
+        ('trim_roundel', tris['trim_roundel'], 480),
     ]
-    grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe')
+    grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
+               'decor_elbow', 'decor_canister', 'trim_roundel')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []

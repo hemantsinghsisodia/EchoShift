@@ -64,7 +64,7 @@ Puzzle parts:
 | `console_back_state` | Slim light bar on the back of the head, so the state shows from behind | |
 | `console_lever` | Orange lever; origin at its hinge | |
 | `console_button_state`, `console_segment` | Round push button; one of the ten countdown segments | button radius 0.13 |
-| `laser_post_low` | Charcoal post, vents, brass bolts, brass lens ring facing +X | 0.18 deep body, foot 0.32, 0.62 high |
+| `laser_post_low` | Charcoal post, vents, brass bolts, the lens head on top with its brass ring facing +X | 0.18 deep body, foot 0.32, 0.43 high, lens centre at the low beam (0.30) |
 | `laser_post_tall`, `laser_header` | The same style for sheets: a slim frame post with a recessed inner face, and a top beam 1 m long that can be stretched | post 0.2 x 0.2, 3.35 high |
 | `laser_lens_state` | Domed lens | |
 | `node_base` | Charcoal base, off-white drum with panel lines, brass collar | inside radius 0.45, up to 0.9 high |
@@ -78,7 +78,7 @@ Props keep their names and the footprints in `KIT_CATALOG` (nothing deeper or wi
 
 - [ ] **Step 1:** Write the script so it runs as `blender --background --factory-startup --python tools/build_lab_kit.py -- [--preview DIR]`. Build from chamfered boxes, lathes and arrays through small helper functions. One-segment bevels on every edge a player sees, with normals that keep flat faces flat.
 - [ ] **Step 2: Vertex shading.** After joining each part, cast 48 fixed-seed hemisphere rays per vertex against the part (plus a floor plane for standing parts), store occlusion to the vertex colour. Add a loop cut near recesses and feet where the shading would otherwise smear.
-- [ ] **Step 3: Budgets,** checked by the script, which exits non-zero when over: door (all parts) 1200 triangles, console 1000, node 1500, plate 700, laser posts 400 each, rack 1000, crate 600, pipe 400, every other part 350.
+- [ ] **Step 3: Budgets,** checked by the script, which exits non-zero when over: door (all parts) 1200 triangles, console 1000, node 2200, plate 700, laser posts 400 each, rack 1000, crate 600, pipe 700, elbow 600, canister 500, roundel 480, every other part 350.
 - [ ] **Step 4: Preview.** With `--preview`, render `kit_objects.png` and `kit_props.png` (1600 px wide, warm soft light, mid-grey background, three-quarter view like the sheet, state parts in blue). Compare with `props-sheet.webp` and refine until proportions, chamfers, bolts and colour split clearly match.
 - [ ] **Step 5: Commit** `feat: lab kit modelled from the concept sheet`.
 

@@ -109,7 +109,10 @@ describe('lab kit file', () => {
     expect(at.y).toBeCloseTo((beam.min[1] + beam.max[1]) / 2, 2);
     expect(at.x).toBeGreaterThan(0.08);
     expect(Math.abs(at.z)).toBeLessThan(1e-6);
-    expect(boxOf('laser_post_low').max.y).toBeCloseTo(0.62, 2);
+    // The head, and so the lens, is the top of the post.
+    const top = boxOf('laser_post_low').max.y;
+    expect(top).toBeGreaterThan(at.y + 0.1);
+    expect(top).toBeLessThanOrEqual(0.44);
   });
 });
 

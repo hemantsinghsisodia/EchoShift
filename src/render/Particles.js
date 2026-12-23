@@ -143,14 +143,17 @@ export class Particles {
         varying float vAlpha;
         void main() {
           float d = length(gl_PointCoord - 0.5);
-          float a = (1.0 - smoothstep(0.05, 0.5, d)) * vAlpha;
+          // A solid middle: a spark that is soft all over is lost against a pale wall.
+          float a = (1.0 - smoothstep(0.22, 0.5, d)) * min(1.0, vAlpha * 1.5);
           if (a < 0.01) discard;
-          gl_FragColor = vec4(vColor * a * 1.4, a);
+          gl_FragColor = vec4(vColor * a * 1.2, a);
         }
       `,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      // Laid over what is behind (the colour above is already multiplied by its alpha), not added to it: an added
+      // spark vanishes against a pale wall, this one still glows against a dark one.
+      premultipliedAlpha: true,
     });
     this.burstPoints = new THREE.Points(g, this.burstMat);
     this.burstPoints.frustumCulled = false;

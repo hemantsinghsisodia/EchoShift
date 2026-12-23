@@ -20,6 +20,10 @@ import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
 import { FLAG_WALKING } from '../player/Player.js';
 
+/** Sparks for what happens to an Echo: deeper than the light colours, so they show against a pale wall. */
+const ECHO_BLUE = 0x1f8fff;
+const ECHO_VIOLET = 0x8b4dff;
+
 /** Exposure multiplier in the escape chamber, so the surface-light climax reads brighter than the lab. */
 export const ESCAPE_EXPOSURE = 1.1;
 
@@ -121,13 +125,13 @@ export class SceneView {
     const p = this.particles;
     bus.on('room:enter', ({ index }) => this.onRoomChange(index));
     bus.on('echo:spawn', ({ echo }) => {
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 0.1, z: echo.pos.z }, { count: 60, color: COLORS.cyan, speed: 2.2, up: 1.5, ring: true, height: 1.8, life: 1.1, gravity: -0.5, size: 0.1 });
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 30, color: COLORS.purple, speed: 1, up: 0.5, spread: 0.4, life: 0.9, gravity: 0, size: 0.14 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 0.1, z: echo.pos.z }, { count: 60, color: ECHO_BLUE, speed: 2.2, up: 1.5, ring: true, height: 1.8, life: 1.1, gravity: -0.5, size: 0.42 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 30, color: ECHO_VIOLET, speed: 1, up: 0.5, spread: 0.4, life: 0.9, gravity: 0, size: 0.5 });
       this.shake.add(0.18);
     });
     bus.on('echo:collapse', ({ echo, silent }) => {
       if (silent) return;
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 70, color: COLORS.purple, speed: 3, up: 0.3, spread: 0.5, life: 0.9, gravity: 1, size: 0.1 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 70, color: ECHO_VIOLET, speed: 3, up: 0.3, spread: 0.5, life: 0.9, gravity: 1, size: 0.42 });
     });
     bus.on('node:activate', ({ node }) => {
       p.burst({ x: node.pos.x, y: node.pos.y + 1.5, z: node.pos.z }, { count: 120, color: COLORS.green, speed: 4, up: 1.5, spread: 0.3, life: 1.4, gravity: 2.5, size: 0.12 });
@@ -157,18 +161,18 @@ export class SceneView {
       for (let i = 0; i <= steps; i++) {
         const k = i / steps;
         const pt = { x: from.x + (to.x - from.x) * k, y: from.y + 1 + (to.y - from.y) * k, z: from.z + (to.z - from.z) * k };
-        p.burst(pt, { count: 4, color: i % 2 ? COLORS.cyan : COLORS.purple, speed: 0.6, up: 0.2, spread: 0.15, life: 0.5, gravity: 0, size: 0.09 });
+        p.burst(pt, { count: 4, color: i % 2 ? ECHO_BLUE : ECHO_VIOLET, speed: 0.6, up: 0.2, spread: 0.15, life: 0.6, gravity: 0, size: 0.45 });
       }
-      for (const pt of [from, to]) p.burst({ x: pt.x, y: pt.y + 0.1, z: pt.z }, { count: 40, color: COLORS.cyan, speed: 2.5, up: 1, ring: true, height: 1.8, life: 0.7, gravity: -1, size: 0.08 });
+      for (const pt of [from, to]) p.burst({ x: pt.x, y: pt.y + 0.1, z: pt.z }, { count: 40, color: ECHO_BLUE, speed: 2.5, up: 1, ring: true, height: 1.8, life: 0.7, gravity: -1, size: 0.36 });
       this.shake.add(0.2);
       this.swapFlash = 1;
     });
     bus.on('echo:freeze', ({ echo }) => {
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 0.2, z: echo.pos.z }, { count: 50, color: 0xbfefff, speed: 2.8, up: 0.1, ring: true, height: 0.3, life: 0.8, gravity: 0, size: 0.09 });
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 1.1, z: echo.pos.z }, { count: 30, color: 0xffffff, speed: 1.2, up: 0, spread: 0.5, life: 1.2, gravity: -0.3, size: 0.06 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 0.2, z: echo.pos.z }, { count: 50, color: 0x2fa8ff, speed: 2.8, up: 0.1, ring: true, height: 0.3, life: 0.8, gravity: 0, size: 0.36 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 1.1, z: echo.pos.z }, { count: 30, color: 0x6fc4ff, speed: 1.2, up: 0, spread: 0.5, life: 1.2, gravity: -0.3, size: 0.26 });
     });
     bus.on('echo:unfreeze', ({ echo }) => {
-      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 24, color: 0xbfefff, speed: 1.6, up: 0.4, spread: 0.4, life: 0.6, gravity: 4, size: 0.06 });
+      p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 24, color: 0x2fa8ff, speed: 1.6, up: 0.4, spread: 0.4, life: 0.6, gravity: 4, size: 0.26 });
     });
     bus.on('echo:sacrifice', ({ pos }) => {
       p.burst({ x: pos.x, y: pos.y + 0.3, z: pos.z }, { count: 110, color: 0xff6a2a, speed: 1.5, up: 3.5, spread: 0.5, life: 1.6, gravity: -1, size: 0.1 });
@@ -176,7 +180,7 @@ export class SceneView {
       this.shake.add(0.25);
     });
     bus.on('echo:blink', ({ pos }) => {
-      p.burst({ x: pos.x, y: pos.y + 1, z: pos.z }, { count: 30, color: COLORS.cyan, speed: 1.8, up: 0.3, spread: 0.3, life: 0.5, gravity: 0, size: 0.08 });
+      p.burst({ x: pos.x, y: pos.y + 1, z: pos.z }, { count: 30, color: ECHO_BLUE, speed: 1.8, up: 0.3, spread: 0.3, life: 0.5, gravity: 0, size: 0.34 });
     });
     bus.on('ending:start', () => {
       this.shake.add(0.6);

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
-const KINDS = {
-  floor: ['albedo', 'normal', 'orm', 'emissive'],
-  wall: ['albedo', 'normal', 'orm', 'emissive'],
+/** The maps baked per surface by tools/bake_surfaces.py. */
+export const KINDS = {
+  floor: ['albedo', 'normal', 'orm'],
+  wall: ['albedo', 'normal', 'orm'],
   ceiling: ['albedo', 'normal', 'orm'],
 };
 
@@ -45,7 +46,7 @@ export function loadLabSurfaces(quality = 'high', anisotropy = quality === 'low'
   const jobs = [];
   for (const [kind, maps] of Object.entries(KINDS)) {
     for (const map of maps) {
-      const srgb = map === 'albedo' || map === 'emissive';
+      const srgb = map === 'albedo';
       const url = `${base}textures/${kind}_${map}_${size}.webp`;
       jobs.push(loadTexture(url, srgb, anisotropy).then((tex) => [kind, map, tex]));
     }

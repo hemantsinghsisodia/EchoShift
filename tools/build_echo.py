@@ -39,7 +39,7 @@ SCALE = 1.75 / 4.8966
 
 SUIT, ARMOUR, LINE, VISOR, LENS, TRIM = range(6)
 
-MAX_TRIANGLES = 8000
+MAX_TRIANGLES = 8600
 MAX_BYTES = 700 * 1024
 
 # Shading bake: rays per vertex, how far they look (m), how dark full occlusion gets.
@@ -661,8 +661,8 @@ TORSO = Table([
 
 # y, half width, front, back.
 HEAD = Table([
-    (1.515, 0.022, 0.066, 0.008), (1.524, 0.043, 0.088, 0.026), (1.545, 0.060, 0.101, 0.054),
-    (1.575, 0.075, 0.111, 0.092), (1.610, 0.085, 0.116, 0.110), (1.650, 0.088, 0.115, 0.114),
+    (1.515, 0.022, 0.066, 0.004), (1.524, 0.043, 0.088, 0.010), (1.545, 0.060, 0.101, 0.034),
+    (1.575, 0.075, 0.111, 0.076), (1.610, 0.085, 0.116, 0.106), (1.650, 0.088, 0.115, 0.114),
     (1.690, 0.086, 0.109, 0.114), (1.720, 0.078, 0.097, 0.105), (1.744, 0.064, 0.080, 0.088),
     (1.757, 0.049, 0.061, 0.068), (1.765, 0.030, 0.038, 0.043)])
 HEAD_Z = -0.018
@@ -687,6 +687,12 @@ ARM = Table([
     (0.315, 0.049, 0.051), (0.370, 0.047, 0.050), (0.460, 0.036, 0.040), (0.530, 0.028, 0.031),
     (0.575, 0.024, 0.030)])
 
+# The stand-up collar, about the neck's axis, from the front opening round to the back:
+# (degrees, foot height, foot radius, top height, top radius).
+COLLAR = Table([(5, 1.412, 0.086, 1.422, 0.087), (13, 1.421, 0.085, 1.445, 0.084), (30, 1.440, 0.084, 1.476, 0.080), (45, 1.452, 0.083, 1.494, 0.077),
+                (70, 1.462, 0.086, 1.508, 0.075), (100, 1.468, 0.086, 1.518, 0.074),
+                (135, 1.468, 0.079, 1.526, 0.074), (180, 1.466, 0.074, 1.530, 0.073)])
+
 # The shoulder pad's own surface: distance along, shift outward, half thickness, half width.
 PAD = Table([
     (-0.108, 0.004, 0.008, 0.014), (-0.097, 0.004, 0.038, 0.042), (-0.078, 0.004, 0.060, 0.064),
@@ -694,8 +700,8 @@ PAD = Table([
     (0.080, 0.003, 0.061, 0.067), (0.115, 0.002, 0.052, 0.059)])
 
 # The shoulder pad's free edge: (degrees round the arm from its upper side, distance along), all the way round.
-PAD_EDGE = [(-90, -0.060), (-58, -0.050), (-34, -0.038), (-12, -0.018), (8, 0.022), (30, 0.061), (58, 0.081),
-            (90, 0.086), (122, 0.081), (150, 0.061), (172, 0.022), (192, -0.018), (214, -0.038), (238, -0.050)]
+PAD_EDGE = [(-90, -0.060), (-58, -0.050), (-34, -0.038), (-12, -0.018), (8, 0.022), (19, 0.043), (30, 0.061),
+            (43, 0.073), (58, 0.081), (90, 0.086), (122, 0.081), (150, 0.061), (172, 0.022), (192, -0.018), (214, -0.038), (238, -0.050)]
 
 # Along the foot: z, half width, underside, top.
 BOOT = Table([
@@ -716,12 +722,14 @@ HAND = Table([
 # Fingers from the knuckles: place across the hand (+ is the thumb side), length, radius.
 FINGERS = ((0.0305, 0.078, 0.0112), (0.0100, 0.088, 0.0114), (-0.0107, 0.083, 0.0110), (-0.0305, 0.064, 0.0100))
 
-# Head areas: azimuth and height. Mirrored about the front.
-VISOR_EDGE = [(0, 1.744), (28, 1.739), (50, 1.724), (65, 1.699), (73, 1.668), (73, 1.645), (68, 1.612), (56, 1.580),
-              (40, 1.556), (20, 1.541), (0, 1.536)]
-# Under this the helmet shows the hood: chin, jaw line up to the ear, then round the back.
-SHELL_EDGE = [(0, 1.5162), (26, 1.5178), (48, 1.532), (66, 1.566), (80, 1.606), (90, 1.622), (104, 1.646), (125, 1.662),
-              (152, 1.660), (180, 1.652)]
+# Head areas: azimuth and height. Mirrored about the front. The glass wraps back to the ears, half the helmet's depth.
+VISOR_EDGE = [(0, 1.745), (18, 1.7445), (36, 1.742), (54, 1.737), (68, 1.729), (78, 1.718), (86, 1.704), (90.5, 1.687),
+              (92, 1.664), (91.5, 1.646), (89, 1.628), (83, 1.608), (74, 1.590), (62, 1.572), (48, 1.557), (32, 1.544),
+              (16, 1.537), (0, 1.535)]
+# Under this the helmet shows the hood: chin, jaw line up past the ear, then round the back.
+SHELL_EDGE = Table([(0, 1.5162), (26, 1.5178), (48, 1.530), (66, 1.552), (80, 1.578), (92, 1.607), (102, 1.640),
+                    (116, 1.664), (138, 1.684), (160, 1.696), (180, 1.699)])
+EAR_U = 98  # the ear discs sit on the back edge of the glass
 
 
 def mirrored(half):
@@ -910,7 +918,7 @@ class Figure:
     # ---- the parts
 
     def build(self):
-        for name, part in (('torso', self.build_torso), ('head', self.build_head), ('arms', self.build_arms),
+        for name, part in (('torso', self.build_torso), ('collar', self.build_collar), ('head', self.build_head), ('arms', self.build_arms),
                            ('legs', self.build_legs), ('boots', self.build_boots), ('hands', self.build_hands)):
             self.body.mesh.part = name
             part()
@@ -1003,29 +1011,87 @@ class Figure:
               1.456, 1.482]
         body.loft(torso, us, ys, w, close=(True, True))
 
+    def build_collar(self):
+        """Two dark flaps with a cream top and front edge, open at the throat and highest at the back."""
+        mesh = self.body.mesh
+        half = [5, 13, 22, 33, 47, 66, 88, 112, 140, 180]
+        columns = half + [360 - u for u in reversed(half[:-1])]
+
+        def weights(y):
+            a = 0.5 * smooth(1.44, 1.53, y)
+            return {'Torso': 1 - a, 'Neck': a}
+
+        def profile(degrees):
+            """(radius, height, outward, up) round the flap's section, outer foot to inner foot."""
+            y0, r0, y1, r1 = COLLAR(degrees if degrees <= 180 else 360 - degrees)
+            mid_y, mid_r = (y0 + y1) / 2, (r0 + r1) / 2 + 0.0025
+            lip_y = y1 - 0.008
+            lip_r = r1 + (r0 - r1) * 0.008 / max(y1 - y0, 0.008)
+            return [(r0, y0, 1.0, 0.1), (mid_r, mid_y, 1.0, 0.25), (lip_r, lip_y, 1.0, 0.3),
+                    (lip_r + 0.0015, lip_y, 1.0, 0.0), (r1 + 0.0015, y1, 0.8, 0.5), (r1 - 0.0050, y1 + 0.0008, -0.2, 1.0),
+                    (r1 - 0.0055, y1 - 0.0020, -1.0, 0.3), (r0 - 0.0110, y0, -1.0, 0.2)]
+
+        def vert(degrees, k, kind):
+            r, y, out, up = profile(degrees)[k]
+            a = math.radians(degrees)
+            radial = V(math.sin(a), 0, math.cos(a))
+            at = radial * r + V(0, y, -0.034)
+            return mesh.v(at, radial * out + V(0, up, 0), kind, weights(y))
+
+        last = len(columns) - 2
+        for c, (a, b) in enumerate(zip(columns, columns[1:])):
+            edge = c in (0, last)  # the front edges are cream from foot to top
+            for lower, upper, kind in ((0, 1, SUIT), (1, 2, SUIT), (3, 4, ARMOUR), (4, 5, ARMOUR), (6, 7, SUIT)):
+                kind = ARMOUR if edge else kind
+                mesh.quad(vert(a, lower, kind), vert(b, lower, kind), vert(b, upper, kind), vert(a, upper, kind))
+        for degrees, sign in ((columns[0], -1), (columns[-1], 1)):
+            a = math.radians(degrees)
+            side = V(math.cos(a), 0, -math.sin(a)) * sign
+            ring = []
+            for r, y, _, _ in profile(degrees):
+                at = V(math.sin(a), 0, math.cos(a)) * r + V(0, y, -0.034)
+                ring.append(mesh.v(at, side, ARMOUR, weights(y)))
+            # A ladder up the section: outer points on one side, inner points on the other.
+            for i, j, k in ((0, 1, 7), (1, 6, 7), (1, 2, 6), (2, 5, 6), (2, 4, 5)):
+                mesh.tri(ring[i], ring[j], ring[k])
+
     def build_head(self):
         body = self.body
-        ring = [(-u, y) for u, y in reversed(SHELL_EDGE[1:])] + SHELL_EDGE
+        edge = [(u, SHELL_EDGE(u)[0]) for u in (*range(0, 180, 9), 180)]
+        ring = [(-u, y) for u, y in reversed(edge[1:])] + edge
         shell = ring + [(180, 1.763), (-180, 1.763)]  # no further than the domain, or a flange is left standing
-        domain = [(-180, 1.515), (180, 1.515), (180, 1.763), (-180, 1.763)]
-        grid = (list(range(-162, 180, 18)), [1.527, 1.548, 1.575, 1.608, 1.643, 1.677, 1.707, 1.732, 1.751])
+        curve = [1.694, 1.712, 1.728, 1.741, 1.752]  # finer up the back of the crown, where it curves hardest
+        domain = [(-180, 1.515), (180, 1.515), *((180, y) for y in curve), (180, 1.763), (-180, 1.763),
+                  *((-180, y) for y in reversed(curve))]
+        grid = (list(range(-165, 180, 15)), [1.527, 1.548, 1.575, 1.608, 1.640, 1.668, 1.694, 1.716, 1.734, 1.748])
         heights = {'visor': 0.0022, 'shell': 0.0055, 'suit': 0.0}
         kinds = {'visor': VISOR, 'shell': ARMOUR, 'suit': SUIT}
         bottom, top = body.regions(self.head, 0.082, domain, [('visor', mirrored(VISOR_EDGE)), ('shell', shell)],
-                                   heights, kinds, self.only('Head'), grid)
+                                   heights, kinds, self.only('Head'), grid, step=0.024)
         # Close the crown and the underside of the chin.
         for rim, tip, z, up in ((top, 1.7735, HEAD_Z, 1), (bottom, 1.512, 0.0, -1)):
             around = [body.mesh.v(self.head.at(u, v, heights[name]), self.head.normal(u, v), kinds[name], {'Head': 1.0})
                       for u, v, name in rim]
             centre = body.mesh.v(V(0, tip, z), V(0, up, 0), kinds[rim[0][2]], {'Head': 1.0})
+            if up > 0:  # the crown is domed, with a ring half way
+                ring = []
+                for i, (_, _, name) in zip(around, rim):
+                    at = body.mesh.p[i].lerp(body.mesh.p[centre], 0.5)
+                    at.y += (tip - body.mesh.p[i].y) * 0.22
+                    ring.append(body.mesh.v(at, (body.mesh.n[i] + V(0, 1.2, 0)).normalized(), kinds[name], {'Head': 1.0}))
+                for k in range(len(around)):
+                    j = (k + 1) % len(around)
+                    if around[k] != around[j]:
+                        body.mesh.quad(around[k], around[j], ring[j], ring[k])
+                around = ring
             for a, b in zip(around, around[1:] + around[:1]):
                 if a != b:
                     body.mesh.tri(a, b, centre)
         # Ear discs.
         for sign in (1, -1):
-            at = self.head.point(sign * 93, 1.640)
+            at = self.head.point(sign * EAR_U, 1.640)
             body.turned(at, V(sign, 0, 0), [(0.0280, -0.004, TRIM), (0.0265, 0.012, TRIM), (0.0170, 0.015, TRIM),
-                                            (0.0120, 0.009, TRIM), (0.0, 0.019, TRIM)], 11,
+                                            (0.0120, 0.009, TRIM), (0.0, 0.012, TRIM)], 11,
                         {'Head': 1.0})
         # The neck, with shallow folds.
         us = [i * 360 / 12 - 180 for i in range(12)]
@@ -1040,7 +1106,7 @@ class Figure:
             upper, fore = self.only(f'UpperArm.{side}'), self.only(f'LowerArm.{side}')
             # Shoulder pad: one dome, closed at the neck end. That end swings into view when the arm moves, so it has
             # no rim and no hole; only the free lower edge, down the front, outside and back, has a lip.
-            body.dome(pad, PAD_EDGE, -0.108, (-0.098, -0.087, -0.072), 0.003, upper)
+            body.dome(pad, PAD_EDGE, -0.108, (-0.102, -0.095, -0.086, -0.072), 0.003, upper)
             body.line(pad, [(38, -0.082), (34, -0.038), (50, 0.012), (48, 0.068)], 0.003, upper, 0.17)
             body.line(pad, [(142, -0.082), (146, -0.038), (130, 0.012), (132, 0.068)], 0.003, upper, 0.3)
             body.bolt(pad, 4, -0.062, 0.003, upper)

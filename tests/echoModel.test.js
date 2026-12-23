@@ -48,6 +48,23 @@ beforeAll(async () => {
   triangles = Array.from({ length: index.length / 3 }, (_, i) => [index[i * 3], index[i * 3 + 1], index[i * 3 + 2]]);
 });
 
+/** Every vertex in metres as modelled, in the rest pose. */
+function restPositions() {
+  const position = mesh.geometry.getAttribute('position');
+  return Array.from({ length: position.count }, (_, i) =>
+    new THREE.Vector3().fromBufferAttribute(position, i).multiplyScalar(ECHO_SCALE));
+}
+
+/** How much of a vertex the head bone carries. */
+function headWeight(i) {
+  const bone = mesh.skeleton.bones.findIndex((b) => b.name === 'Head');
+  const index = mesh.geometry.getAttribute('skinIndex');
+  const weight = mesh.geometry.getAttribute('skinWeight');
+  let total = 0;
+  for (let k = 0; k < 4; k++) if (index.getComponent(i, k) === bone) total += weight.getComponent(i, k);
+  return total;
+}
+
 /** Every vertex in the world, in metres, as the skeleton stands now. */
 function positions() {
   const v = new THREE.Vector3();
@@ -71,10 +88,102 @@ describe('the Echo suit', () => {
     });
     expect(meshes).toHaveLength(1);
     expect(mesh.isSkinnedMesh).toBe(true);
-    expect(triangles.length).toBeLessThanOrEqual(8000);
+    expect(triangles.length).toBeLessThanOrEqual(8600);
     expect(file.length).toBeLessThan(700 * 1024);
     for (const kind of kinds) expect(Math.abs(kind - Math.round(kind))).toBeLessThan(1e-3);
     expect([...new Set(kinds.map(Math.round))].sort()).toEqual(Object.values(ECHO_KIND).sort());
+  });
+
+  it('wraps the dark glass back to about the ears, under a shell that still crowns the head', () => {
+    const rest = restPositions();
+    const visor = rest.filter((_, i) => Math.round(kinds[i]) === ECHO_KIND.visor);
+    const shell = rest.filter((_, i) => Math.round(kinds[i]) === ECHO_KIND.armour && headWeight(i) > 0.99);
+    // The helmet runs from 0.10 m in front of the middle to 0.13 m behind it, centred at z = -0.018.
+    expect(Math.min(...visor.map((p) => p.z))).toBeLessThan(-0.012);
+    expect(Math.max(...shell.map((p) => p.y))).toBeGreaterThan(1.74);
+    expect(Math.min(...shell.map((p) => p.z))).toBeLessThan(-0.11);
+  });
+
+  it('has a stand-up collar, open at the front and highest at the back', () => {
+    const rest = restPositions();
+    // Cream that does not turn with the head, standing just off the neck.
+    const around = rest.filter((p, i) => Math.round(kinds[i]) === ECHO_KIND.armour && headWeight(i) === 0
+      && p.y > 1.4 && Math.hypot(p.x, p.z + 0.034) < 0.095);
+    const top = (keep) => Math.max(...around.filter(keep).map((p) => p.y));
+    const back = top((p) => p.z < -0.08);
+    expect(back).toBeGreaterThan(1.51);
+    expect(top((p) => p.z > 0.02 && Math.abs(p.x) < 0.025)).toBeLessThan(back - 0.05);
+  });
+
+  it('keeps the helmet clear of the collar in every clip, looking up and down', () => {
+    const rest = restPositions();
+    const position = mesh.geometry.getAttribute('position');
+    const headBone = mesh.skeleton.bones.findIndex((b) => b.name === 'Head');
+    const head = mesh.skeleton.bones[headBone];
+    // The helmet is rigid on the head bone and closed, so a point is inside it if a ray from it crosses it oddly often.
+    const helmet = triangles
+      .filter((t) => t.every((i) => headWeight(i) > 0.99 && Math.round(kinds[i]) !== ECHO_KIND.trim))
+      .map((t) => new THREE.Triangle(...t.map((i) => new THREE.Vector3().fromBufferAttribute(position, i))));
+    const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0.131, -0.97, 0.205).normalize());
+    const hit = new THREE.Vector3();
+    const inside = (point) => {
+      ray.origin.copy(point);
+      let crossings = 0;
+      for (const t of helmet) if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) crossings++;
+      return crossings % 2 === 1;
+    };
+    const toRest = (y) => new THREE.Vector3(0, y / ECHO_SCALE, -0.018 / ECHO_SCALE);
+    expect(inside(toRest(1.64))).toBe(true);
+    expect(inside(toRest(1.45))).toBe(false);
+
+    // Points across every triangle that stands off the neck: the collar and the plates round it.
+    const near = triangles.filter((t) => t.every((i) => headWeight(i) === 0 && rest[i].y > 1.4
+      && Math.hypot(rest[i].x, rest[i].z + 0.034) > 0.064 && Math.abs(rest[i].x) < 0.11));
+    expect(near.length).toBeGreaterThan(60);
+    const samples = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3]];
+    mixer.stopAllAction();
+    gltf.scene.updateMatrixWorld(true);
+    const upright = head.getWorldQuaternion(new THREE.Quaternion());
+    const pitch = new THREE.Quaternion();
+    const local = new THREE.Quaternion();
+    const world = new THREE.Quaternion();
+    const v = new THREE.Vector3();
+    const found = [];
+    for (const clip of gltf.animations) {
+      for (let frame = 0; frame < 8; frame++) {
+        pose(clip, (clip.duration * frame) / 8);
+        const posed = new Map();
+        for (const i of new Set(near.flat())) {
+          posed.set(i, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).clone());
+        }
+        local.copy(head.quaternion);
+        // As the game drives the head: straight from the clip, or pulled 65% toward upright, then pitched.
+        for (const steady of [0, 0.65]) {
+          for (const angle of [-0.35, 0, 0.35]) {
+            head.quaternion.copy(local);
+            head.updateWorldMatrix(true, false);
+            head.getWorldQuaternion(world).slerp(upright, steady);
+            head.quaternion.copy(head.parent.getWorldQuaternion(pitch).invert().multiply(world));
+            head.quaternion.multiply(pitch.setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle));
+            head.updateWorldMatrix(true, false);
+            const back = new THREE.Matrix4().copy(mesh.matrixWorld).multiply(mesh.bindMatrixInverse)
+              .multiply(head.matrixWorld).multiply(mesh.skeleton.boneInverses[headBone]).multiply(mesh.bindMatrix)
+              .invert();
+            const moved = new Map([...posed].map(([i, p]) => [i, p.clone().applyMatrix4(back)]));
+            for (const t of near) {
+              for (const [a, b, c] of samples) {
+                const point = v.set(0, 0, 0).addScaledVector(moved.get(t[0]), a)
+                  .addScaledVector(moved.get(t[1]), b).addScaledVector(moved.get(t[2]), c);
+                if (inside(point)) found.push({ clip: clip.name, frame, steady, angle, at: rest[t[0]].toArray() });
+              }
+            }
+            if (found.length) break;
+          }
+        }
+        head.quaternion.copy(local);
+      }
+    }
+    expect(found.slice(0, 5)).toEqual([]);
   });
 
   it('keeps the old skeleton and clips', () => {
@@ -133,9 +242,7 @@ describe('the Echo suit', () => {
   });
 
   it('tears nowhere in any clip', () => {
-    const position = mesh.geometry.getAttribute('position');
-    const rest = Array.from({ length: position.count }, (_, i) =>
-      new THREE.Vector3().fromBufferAttribute(position, i).multiplyScalar(ECHO_SCALE));
+    const rest = restPositions();
     const edges = [];
     for (const [a, b, c] of triangles) {
       for (const [i, j] of [[a, b], [b, c], [c, a]]) {

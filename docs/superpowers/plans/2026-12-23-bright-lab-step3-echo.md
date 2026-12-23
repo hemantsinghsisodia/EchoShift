@@ -19,7 +19,7 @@
 - Nothing a player must read uses additive blending: it disappears on pale walls. That covers the body, outline, afterimages, badge, floor ring and lens.
 - Reserved colours: green `0x27ff8a`, red `0xff2a3a`, amber `0xffb020` keep their meanings. No Echo hue may come near them.
 - `public/models/echo.glb` under 700 KB; `public/models` + `public/textures` under 3 MB.
-- At most 8,000 triangles for the suit.
+- At most 8,600 triangles for the suit (8,000 until the helmet and collar fixes after the Task 1 review).
 - Speed against `main`, 1280 x 720, pixel ratio 1, medians of at least five alternating runs: room 6 with 2 Echoes walking and room 7 with 4. Low and Medium at most +5% GPU time, High at most +10%.
 - All four tiers work. With `echo.glb` missing, the procedural body still shows in the new look.
 
@@ -75,7 +75,7 @@ The two sides are not mirror images: build each limb from its own joints. `Foot`
 - Plates stand 8 to 15 mm off the undersuit with one-segment chamfers. Bolts only where the drawing has them, and only if the budget allows. Hands: a simple glove with fingers together and a separate thumb is enough.
 
 - [ ] **Step 1: Failing tests** (`tests/echoModel.test.js`, `GLTFLoader.parse` on the real file, helpers as in `tests/kitViews.test.js`):
-  - One skinned mesh, at most 8,000 triangles, every kind 0 to 5 present, kinds are whole numbers.
+  - One skinned mesh, at most 8,600 triangles, every kind 0 to 5 present, kinds are whole numbers.
   - The skeleton has the same 32 joint names, and each of the four clips the same track names, times and values as the old file. Store a small fixture of hashes made from the old file.
   - Every vertex has weights summing to 1 (within 0.01); none is weighted to `Bone`, `ChronoRing` or a `PoleTarget`.
   - Standing in the first idle frame: lowest vertex within 0.02 m of the floor, height 1.72 to 1.80 m, visor (kind 3) and device (kind 4) on the side the toes point.

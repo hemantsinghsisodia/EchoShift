@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ceilingPanels } from './CeilingPanels.js';
+import { createPropKit, createKitMaterial } from './PropKit.js';
 import { COLORS, DOOR_WIDTH } from '../core/config.js';
 
 /** Placement data for the decoration kit. Geometry lives in lab_kit.glb; planning never loads it. */
@@ -19,13 +19,14 @@ export const KIT_CATALOG = {
   decor_pillar: { slot: 'floor', depth: 0.24, width: 0.28, top: 2.07, role: 'root' },
   decor_duct: { slot: 'ceiling', depth: 0.45, width: 1.6, top: 0, hang: 0.21, role: 'root' },
   decor_truss: { slot: 'ceiling', depth: 0.12, width: 1.4, top: 0, hang: 0.06, role: 'root' },
+  decor_ceiling_vent: { slot: 'ceiling', depth: 0.9, width: 0.9, top: 0, hang: 0.04, role: 'root' },
 };
 
 const THEMES = {
-  lab: ['decor_console', 'decor_rack', 'decor_placard', 'decor_cable', 'decor_pipe'],
-  security: ['decor_vent', 'decor_conduit', 'decor_placard', 'decor_pipe'],
+  lab: ['decor_console', 'decor_rack', 'decor_placard', 'decor_cable', 'decor_pipe', 'decor_ceiling_vent'],
+  security: ['decor_vent', 'decor_conduit', 'decor_placard', 'decor_pipe', 'decor_ceiling_vent'],
   industrial: ['decor_pipe', 'decor_elbow', 'decor_crate', 'decor_canister', 'decor_duct'],
-  data: ['decor_rack', 'decor_cable', 'decor_console', 'decor_placard'],
+  data: ['decor_rack', 'decor_cable', 'decor_console', 'decor_placard', 'decor_ceiling_vent'],
   reactor: ['decor_pipe', 'decor_canister', 'decor_pillar', 'decor_truss', 'decor_duct'],
 };
 
@@ -47,6 +48,8 @@ const OBJECT_PAD = 1.8;
 const DOOR_PAD = 1.2;
 const PIT_PAD = 0;
 const WALL_PAD = 0.25;
+/** At most one ceiling piece per this many square metres. */
+const CEILING_AREA = 12;
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -229,22 +232,28 @@ export function planDecor(cfg, catalog, rng, { density = 1 } = {}) {
   walkWall(-hd, hd, Math.PI / 2, (name, z, y, rotY) => add(name, -hw + WALL_FACE, y, z, rotY));
 
   if (names.ceiling.length) {
+    const first = out.length;
     let row = 0;
     for (let z = -hd + 1.3; z <= hd - 1.3; z += 2.6) {
       let col = 0;
       for (let x = -hw + 1.3; x <= hw - 1.3; x += 2.8) {
         const name = names.ceiling[(row + col) % names.ceiling.length];
-        add(name, x, h, z, col % 2 === 0 ? 0 : Math.PI / 2);
+        const rotY = col % 2 === 0 ? 0 : Math.PI / 2;
+        // The grille is small: where a lamp or a keep-out takes its spot, it can slip half a step along.
+        const slips = name === 'decor_ceiling_vent' && blocked({ x, y: h, z, rotY }, catalog[name]);
+        add(name, x, h, slips ? z + 1.3 : z, rotY);
         col += 1;
       }
       row += 1;
     }
+    // Keep the ceiling sparse, dropping pieces evenly so the rest still spread over the whole room.
+    const fitted = out.splice(first);
+    const keep = Math.min(fitted.length, Math.floor((cfg.w * cfg.d) / CEILING_AREA));
+    for (let i = 0; i < keep; i++) out.push(fitted[Math.floor(((i + 0.5) * fitted.length) / keep)]);
   }
 
   return out;
 }
-
-const KIND = { Kit_Metal: 0, Kit_Paint: 1, Kit_Emissive: 2 };
 
 let kitPromise = null;
 let kitGltf = null;
@@ -268,98 +277,15 @@ export function loadLabKit() {
   return kitPromise;
 }
 
-function findNode(root, name) {
-  let found = null;
-  root.traverse((o) => {
-    if (o.name === name) found = o;
-  });
-  return found;
-}
-
-function propGeometry(node) {
-  node.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
-  const parts = [];
-  node.traverse((mesh) => {
-    if (!mesh.isMesh) return;
-    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const kind = KIND[mat?.name] ?? 0;
-    const g = mesh.geometry.clone();
-    g.applyMatrix4(new THREE.Matrix4().copy(inv).multiply(mesh.matrixWorld));
-    const count = g.getAttribute('position').count;
-    const kinds = new Float32Array(count);
-    kinds.fill(kind);
-    g.setAttribute('aKind', new THREE.BufferAttribute(kinds, 1));
-    parts.push(g);
-  });
-  if (!parts.length) return null;
-  return parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
-}
-
-function decorMaterial(uTime) {
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.45,
-    metalness: 0.3,
-    emissive: 0x000000,
-    envMapIntensity: 0.7,
-  });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = uTime;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aKind;\nvarying float vKind;\nvarying float vFlick;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = aKind;\nvFlick = float(gl_InstanceID);');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vKind;\nvarying float vFlick;\nuniform float uTime;')
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
-          vec3 accent = vColor.rgb;
-        #else
-          vec3 accent = vec3(0.45, 0.75, 1.0);
-        #endif
-        // The lab kit is off-white paint on charcoal metal; the room's accent only tints the paint.
-        vec3 metalCol = vec3(0.024, 0.028, 0.037);
-        vec3 paintCol = mix(vec3(0.80, 0.77, 0.70), accent, 0.1);
-        if (vKind < 0.5) diffuseColor.rgb = metalCol;
-        else if (vKind < 1.5) diffuseColor.rgb = paintCol;
-        else diffuseColor.rgb = accent * 0.2;`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor = vKind < 0.5 ? 0.45 : (vKind < 1.5 ? 0.5 : 0.22);`,
-      )
-      .replace(
-        '#include <metalnessmap_fragment>',
-        `#include <metalnessmap_fragment>
-        metalnessFactor = vKind < 0.5 ? 0.6 : (vKind < 1.5 ? 0.02 : 0.35);`,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        if (vKind > 1.5) {
-          float flick = 0.78 + 0.22 * sin(uTime * 5.0 + vFlick);
-          totalEmissiveRadiance = accent * (1.8 * flick);
-        } else {
-          totalEmissiveRadiance = vec3(0.0);
-        }`,
-      );
-  };
-  mat.customProgramCacheKey = () => 'lab-decor-v2';
-  return mat;
-}
-
 /**
  * One instanced mesh per prop, plus a spinning fan mesh. Missing kit meshes are skipped.
  * Returns null when nothing could be built.
  */
 export function buildDecor(gltf, rooms, quality = 'high') {
+  const kit = createPropKit(gltf);
+  if (!kit) return null;
   const density = quality === 'low' ? 0.6 : 1;
-  const scene = gltf.scene;
-  const uTime = { value: 0 };
-  const material = decorMaterial(uTime);
+  const material = createKitMaterial({ instancedAccent: true });
   const group = new THREE.Group();
   group.name = 'lab-decor';
   const up = new THREE.Vector3(0, 1, 0);
@@ -374,7 +300,7 @@ export function buildDecor(gltf, rooms, quality = 'high') {
     const placed = planDecor(room.cfg, KIT_CATALOG, mulberry32(room.cfg.id), { density });
     const accent = new THREE.Color(COLORS[room.cfg.accent] ?? COLORS.blue);
     for (const p of placed) {
-      if (!findNode(scene, p.name)) continue;
+      if (!kit.has(p.name)) continue;
       const world = {
         name: p.name,
         x: room.origin.x + p.x,
@@ -390,14 +316,7 @@ export function buildDecor(gltf, rooms, quality = 'high') {
   }
 
   for (const [name, items] of buckets) {
-    const node = findNode(scene, name);
-    let geo = null;
-    try {
-      geo = node ? propGeometry(node) : null;
-    } catch {
-      geo = null;
-    }
-    if (!geo || !items.length) continue;
+    const geo = kit.geometry(name);
     const mesh = new THREE.InstancedMesh(geo, material, items.length);
     mesh.name = name;
     for (let i = 0; i < items.length; i++) {
@@ -417,53 +336,44 @@ export function buildDecor(gltf, rooms, quality = 'high') {
   }
 
   let fans = null;
-  const fanNode = findNode(scene, 'decor_vent_fan');
-  if (fanNode && vents.length) {
-    let geo = null;
-    try {
-      geo = propGeometry(fanNode);
-    } catch {
-      geo = null;
+  if (vents.length && kit.has('decor_vent_fan')) {
+    const geo = kit.geometry('decor_vent_fan');
+    const offset = kit.anchor('decor_vent_fan').position;
+    fans = new THREE.InstancedMesh(geo, material, vents.length);
+    fans.name = 'decor_vent_fan';
+    const bases = [];
+    const qYaw = new THREE.Quaternion();
+    const shifted = new THREE.Vector3();
+    for (let i = 0; i < vents.length; i++) {
+      const it = vents[i];
+      qYaw.setFromAxisAngle(up, it.rotY);
+      shifted.copy(offset).applyQuaternion(qYaw);
+      const p = new THREE.Vector3(it.x + shifted.x, it.y + shifted.y, it.z + shifted.z);
+      const yaw = qYaw.clone();
+      bases.push({ pos: p, yaw });
+      m.compose(p, yaw, one);
+      fans.setMatrixAt(i, m);
+      fans.setColorAt(i, it.color);
     }
-    if (geo) {
-      const offset = fanNode.position.clone();
-      if (offset.lengthSq() < 1e-6) offset.set(0, 0.55, 0.07);
-      fans = new THREE.InstancedMesh(geo, material, vents.length);
-      fans.name = 'decor_vent_fan';
-      const bases = [];
-      const qYaw = new THREE.Quaternion();
-      const shifted = new THREE.Vector3();
-      for (let i = 0; i < vents.length; i++) {
-        const it = vents[i];
-        qYaw.setFromAxisAngle(up, it.rotY);
-        shifted.copy(offset).applyQuaternion(qYaw);
-        const p = new THREE.Vector3(it.x + shifted.x, it.y + shifted.y, it.z + shifted.z);
-        const yaw = qYaw.clone();
-        bases.push({ pos: p, yaw });
-        m.compose(p, yaw, one);
-        fans.setMatrixAt(i, m);
-        fans.setColorAt(i, it.color);
-      }
-      fans.userData.bases = bases;
-      fans.instanceMatrix.needsUpdate = true;
-      if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
-      fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      fans.computeBoundingSphere();
-      fans.castShadow = true;
-      fans.receiveShadow = true;
-      group.add(fans);
-    }
+    fans.userData.bases = bases;
+    fans.instanceMatrix.needsUpdate = true;
+    if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
+    fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    fans.computeBoundingSphere();
+    fans.castShadow = true;
+    fans.receiveShadow = true;
+    group.add(fans);
   }
 
   if (!group.children.length) return null;
-  return new DecorView(group, fans, uTime);
+  return new DecorView(group, fans, material);
 }
 
 class DecorView {
-  constructor(group, fans, uTime) {
+  constructor(group, fans, material) {
     this.group = group;
     this.fans = fans;
-    this.uTime = uTime;
+    this.material = material;
     this.qSpin = new THREE.Quaternion();
     this.q = new THREE.Quaternion();
     this.m = new THREE.Matrix4();
@@ -472,7 +382,6 @@ class DecorView {
   }
 
   update(time) {
-    this.uTime.value = time;
     const fans = this.fans;
     if (!fans) return;
     const bases = fans.userData.bases;

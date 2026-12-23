@@ -313,6 +313,8 @@ export class SceneView {
     if (!decor) return;
     this.decor = decor;
     this.scene.add(decor.group);
+    // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
+    this.renderer.labEnv.bind([decor.material]);
   }
 
   setTimelinePreview(echo, trackTick) {

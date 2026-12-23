@@ -375,3 +375,38 @@ describe('ceiling lamps as the light source', () => {
     expect(full.luminanceMaterial.fragmentShader).toContain('step(0.5,t.a)');
   });
 });
+
+describe('lasers on pale walls', () => {
+  const viewCtx = () => ({ mats: createMaterials(TIERS.high), geos: createGeometries(), energy: createEnergyMaterials(COLORS), ...createNodeConeMaterials() });
+  const lasers = new Simulation().rooms.flatMap((r) => r.lasers);
+  const tall = (l) => l.box.max[1] - l.box.min[1] > 0.6;
+
+  it('draws the sheet as a grid of thin wires, never additive, with almost clear cells', () => {
+    const view = createObjectView(lasers.find(tall), viewCtx());
+    const sheet = view.beams[0];
+    expect(sheet.material.blending).toBe(THREE.NormalBlending);
+    expect(sheet.material.uniforms.uSize.value.x).toBeGreaterThan(1);
+    expect(sheet.material.uniforms.uCells.value.x).toBeGreaterThan(3);
+    expect(sheet.material.uniforms.uCells.value.y).toBeGreaterThan(3);
+    expect(sheet.material.fragmentShader).toContain('fwidth(');
+    expect(sheet.material.fragmentShader).toContain('0.04');
+  });
+
+  it('leaves a sheen on the floor under a beam that goes out with it', () => {
+    for (const laser of [lasers.find(tall), lasers.find((l) => !tall(l))]) {
+      const view = createObjectView(laser, viewCtx());
+      const sheen = view.group.getObjectByName('laserSheen');
+      expect(sheen.material.blending).toBe(THREE.NormalBlending);
+      expect(view.group.position.y + sheen.position.y).toBeCloseTo(0.006, 5);
+      expect(view.beams).toContain(sheen);
+    }
+  });
+
+  it('marks the ends of a sheet, so it is not lost seen edge-on', () => {
+    const ctx = viewCtx();
+    const view = createObjectView(lasers.find(tall), ctx);
+    const edges = view.emitterStrips.filter((m) => m.name === 'laserEdge');
+    expect(edges).toHaveLength(2);
+    for (const e of edges) expect(e.scale.y).toBeGreaterThan(2);
+  });
+});

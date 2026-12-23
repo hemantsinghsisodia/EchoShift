@@ -3,8 +3,8 @@ import { COLORS } from '../core/config.js';
 import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js';
 
 /**
- * Adds procedural metal panel seams + per-panel tint/roughness variation using world-space
- * coordinates, so any box (including instanced, non-uniformly scaled ones) gets consistent panels.
+ * Adds procedural panel seams (or the baked surface maps) with a little per-panel tint/roughness variation using
+ * world-space coordinates, so any box (including instanced, non-uniformly scaled ones) gets consistent panels.
  */
 const PANEL_VARYINGS = `#include <common>
 varying vec3 vWPos;
@@ -48,10 +48,48 @@ const REFL_TILT_DECL = `#define LAB_NORMAL_AA 0.5
 #define LAB_GROOVE_SHARP_PX ${GROOVE_SHARP_PX.toFixed(2)}
 vec2 labReflTilt = vec2(0.0);`;
 
-export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6) {
+/** A colour as a GLSL linear-space vec3 literal. */
+const glslColor = (hex) => `vec3(${new THREE.Color(hex).toArray().map((v) => v.toFixed(4)).join(', ')})`;
+
+/**
+ * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a charcoal
+ * skirting, a brushed-grey rail at mid height and a soft darkening toward the floor. `labBand` is the share of a
+ * pixel's footprint that lies inside a band, so a band thinner than a pixel fades instead of breaking into dashes.
+ */
+const TRIM_DECL = `#define LAB_WALL_TRIM
+float labSkirt = 0.0;
+float labRail = 0.0;
+float labBand(float y, float a, float b, float w) {
+  return clamp((min(y + 0.5 * w, b) - max(y - 0.5 * w, a)) / w, 0.0, 1.0);
+}`;
+
+/** Only upright faces at or above the floor: the walls of the pits (below y = 0) stay as they are. */
+const TRIM_COLOR = `
+        {
+          float labFy = max(fwidth(vWPos.y), 1e-4);
+          if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
+            labSkirt = labBand(vWPos.y, -1.0, 0.14, labFy);
+            labRail = labBand(vWPos.y, 2.46, 2.54, labFy);
+            diffuseColor.rgb *= mix(0.8, 1.0, smoothstep(0.0, 0.7, vWPos.y));
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x8d929b)}, labRail);
+          }
+        }`;
+
+/** Applied after every map has had its say: the trim is its own material and has no panel grooves. */
+const TRIM_SURFACE = `roughnessFactor = mix(mix(roughnessFactor, 0.55, labSkirt), 0.38, labRail);
+        metalnessFactor = mix(mix(metalnessFactor, 0.3, labSkirt), 0.7, labRail);
+        normal = normalize(mix(normal, nonPerturbedNormal, max(labSkirt, labRail)));
+        #include <lights_physical_fragment>`;
+
+export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false } = {}) {
   const seam = seamDark.toFixed(3);
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
+    // Appended to the colour chunk, the common chunk and just before the material is assembled.
+    const trimDecl = trim ? TRIM_DECL : '';
+    const trimColor = trim ? TRIM_COLOR : '';
+    if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', PANEL_VARYINGS)
@@ -59,7 +97,8 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6) {
     if (!maps) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform vec2 uPanel;
-${REFL_TILT_DECL}`)
+${REFL_TILT_DECL}
+${trimDecl}`)
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -78,12 +117,12 @@ ${REFL_TILT_DECL}`)
         float seamAvg = min(1.0, 0.5 * seamW * (1.0 / uPanel.x + 1.0 / uPanel.y));
         float seam = mix(seamAvg, seamLine, 1.0 - smoothstep(seamW, 4.0 * seamW, fw));
         float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-        diffuseColor.rgb *= (0.78 + 0.4 * hsh) * (1.0 - seam * ${seam});`,
+        diffuseColor.rgb *= (0.985 + 0.03 * hsh) * (1.0 - seam * ${seam});${trimColor}`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * (0.7 + 0.6 * hsh) + seam * 0.3, 0.05, 1.0);`,
+        roughnessFactor = clamp(roughnessFactor * (0.92 + 0.16 * hsh) + seam * 0.3, 0.05, 1.0);`,
         );
       return;
     }
@@ -103,6 +142,7 @@ ${REFL_TILT_DECL}`)
         uniform sampler2D uOrm;
         uniform sampler2D uEmissive;
         ${REFL_TILT_DECL}
+        ${trimDecl}
         ${PUV_FN}`,
       )
       .replace(
@@ -173,7 +213,7 @@ ${REFL_TILT_DECL}`)
         // border would otherwise give huge derivatives and a 1px line of the coarsest mip along every seam.
         vec2 tGx = dFdx(puv / uPanel) * tFlip;
         vec2 tGy = dFdy(puv / uPanel) * tFlip;
-        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * 2.0 * (0.9 + 0.2 * hsh);`,
+        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * (0.985 + 0.03 * hsh);${trimColor}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -191,8 +231,27 @@ ${REFL_TILT_DECL}`)
         totalEmissiveRadiance += textureGrad(uEmissive, tuv, tGx, tGy).rgb * step(0.82, hsh) * 1.2;`,
       );
   };
-  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex10' : 'flat3'}`;
+  mat.customProgramCacheKey = () =>
+    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${mat.userData.surfaceMaps ? 'tex11' : 'flat4'}`;
   return mat;
+}
+
+/**
+ * Surface colours. `flat` stands in while the maps are missing and looks like the textured surface; `tint` multiplies
+ * the albedo map once it is there (the map already carries the true colour).
+ */
+const SURFACES = {
+  floor: { flat: 0xa3a19d, tint: 0xd6d6d6 },
+  wall: { flat: 0xeee7db, tint: 0xffffff },
+  ceiling: { flat: 0xedeae4, tint: 0xffffff },
+  block: { flat: 0xa8a7a2, tint: 0xb4b8bd },
+};
+
+/** Switch a panel material to its baked surface set. */
+export function useSurfaceMaps(mat, set) {
+  mat.userData.surfaceMaps = set;
+  if (mat.userData.mapTint !== undefined) mat.color.setHex(mat.userData.mapTint);
+  mat.needsUpdate = true;
 }
 
 /**
@@ -258,18 +317,30 @@ export function glassMaterial(transmission = false) {
 export function createMaterials(tier = null) {
   const physical = tier?.physicalMaterials ?? false;
   const lit = (params, coat) => litMaterial(params, { physical, ...coat });
+  /** A surface material in its flat colour, remembering the tint its maps will want. */
+  const surface = (kind, mat) => {
+    mat.color.setHex(SURFACES[kind].flat);
+    mat.userData.mapTint = SURFACES[kind].tint;
+    return mat;
+  };
+  // Coats are thin: a strong one on a pale surface mirrors the ceiling lamps as harsh white slabs.
   const m = {
-    // Dark, glossy, slightly wet floor: low base colour, polished clear coat, strong fresnel reflections.
+    // Polished light grey floor: soft reflections of the lamps and walls.
     floor: applyPanels(
-      lit({ color: 0x121724, metalness: 0.3, roughness: 0.22, envMapIntensity: 0.5 }, { clearcoat: 0.6, clearcoatRoughness: 0.05 }),
+      surface('floor', lit({ metalness: 0.05, roughness: 0.32, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
       2, 2, 0.8,
     ),
-    wall: applyPanels(lit({ color: 0x1b2131, metalness: 0.62, roughness: 0.42, envMapIntensity: 0.55 }, { clearcoat: tier?.wallClearcoat ?? 0.25, clearcoatRoughness: 0.25 }), 1.6, 1.2, 0.6),
-    ceiling: applyPanels(new THREE.MeshStandardMaterial({ color: 0x0a0c13, metalness: 0.6, roughness: 0.6, envMapIntensity: 0.3 }), 2, 2, 0.5),
-    block: applyPanels(lit({ color: 0x222839, metalness: 0.65, roughness: 0.34, envMapIntensity: 0.7 }, { clearcoat: 0.45, clearcoatRoughness: 0.1 }), 1, 0.9, 0.65),
-    door: applyPanels(lit({ color: 0x38425a, metalness: 0.75, roughness: 0.3, envMapIntensity: 0.9 }, { clearcoat: 0.4, clearcoatRoughness: 0.12 }), 0.6, 0.8, 0.5),
-    metal: lit({ color: 0x3b4256, metalness: 0.9, roughness: 0.3, envMapIntensity: 0.8 }, { clearcoat: 0.35, clearcoatRoughness: 0.15 }),
-    metalDark: lit({ color: 0x151923, metalness: 0.8, roughness: 0.45, envMapIntensity: 0.55 }, { clearcoat: 0.3, clearcoatRoughness: 0.2 }),
+    // Warm off-white ceramic.
+    wall: applyPanels(
+      surface('wall', lit({ metalness: 0, roughness: 0.6, envMapIntensity: 0.5 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
+      2.5, 2.5, 0.6, { trim: true },
+    ),
+    ceiling: applyPanels(surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.5 })), 2.5, 2.5, 0.5),
+    block: applyPanels(surface('block', lit({ metalness: 0.35, roughness: 0.45, envMapIntensity: 0.6 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 })), 1.1, 1.1, 0.65),
+    door: applyPanels(lit({ color: 0xc3c5c8, metalness: 0.4, roughness: 0.42, envMapIntensity: 0.7 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 }), 0.6, 0.8, 0.5),
+    metal: lit({ color: 0x8d929b, metalness: 0.8, roughness: 0.38, envMapIntensity: 0.9 }, { clearcoat: 0.2, clearcoatRoughness: 0.2 }),
+    // Charcoal: frames, plinths and posts.
+    metalDark: lit({ color: 0x2b2f36, metalness: 0.5, roughness: 0.5, envMapIntensity: 0.6 }, { clearcoat: 0.1, clearcoatRoughness: 0.3 }),
     pitFloor: new THREE.MeshBasicMaterial({ color: 0x050208 }),
     glass: glassMaterial(tier?.transmission ?? false),
     // Thin floor/ceiling/wall strips (a few cm wide): widened to >= ~1 px on screen so they fade instead of dashing (see LineWiden).

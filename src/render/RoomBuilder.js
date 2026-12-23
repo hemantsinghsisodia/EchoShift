@@ -3,9 +3,17 @@ import { COLORS } from '../core/config.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
 import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
+import { ceilingPanels } from './CeilingPanels.js';
 
 /** Lamp brightness multiplier for the escape chamber. */
-const ESCAPE_LIGHT_GAIN = 1.8;
+const ESCAPE_LIGHT_GAIN = 1.3;
+
+/** Ceiling lamps: a neutral white face (HDR) in a slim charcoal frame, and the colour of the light they give. */
+const LAMP_FACE = 0xfffaf2;
+const LAMP_GLOW = 1.2;
+const LAMP_LIGHT = 0xfff6ea;
+const FRAME_BORDER = 0.06;
+const FRAME_DEPTH = 0.05;
 
 const ACCENT = {
   blue: [COLORS.blue, COLORS.purple],
@@ -50,33 +58,29 @@ class InstanceBatch {
   }
 }
 
-function makeSign(lines, color = '#8fd0ff') {
+/** A charcoal plate with off-white text and an accent line. Lit like any other surface, so it dies with the power. */
+function makeSign(lines, accent = '#2a6cff') {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
   const g = canvas.getContext('2d');
-  g.fillStyle = 'rgba(6,10,24,0.92)';
+  g.fillStyle = '#2b2f36';
   g.fillRect(0, 0, 512, 128);
-  g.strokeStyle = color;
-  g.lineWidth = 4;
-  g.strokeRect(6, 6, 500, 116);
-  g.fillStyle = '#ffffff';
+  g.fillStyle = accent;
+  g.fillRect(28, 110, 456, 7);
+  g.fillStyle = '#eee9df';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.shadowColor = color;
-  g.shadowBlur = 16;
   g.font = 'bold 54px Consolas, "Courier New", monospace';
-  g.fillText(lines[0], 256, lines[1] ? 50 : 64);
+  g.fillText(lines[0], 256, lines[1] ? 46 : 60);
   if (lines[1]) {
     g.font = '24px Consolas, "Courier New", monospace';
-    g.fillStyle = color;
-    g.fillText(lines[1], 256, 98);
+    g.fillText(lines[1], 256, 88);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.6, 1.6, 1.6) });
-  return mat;
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0 });
 }
 
 const pitMaterial = () =>
@@ -103,9 +107,18 @@ const pitMaterial = () =>
     `,
   });
 
+/** A flush ceiling lamp: the frame goes into the `fixtures` batch, the glowing face just below it into `neon`. */
+function addLamp(fixtures, neon, ceilingY, { x, z, w, d }) {
+  const under = ceilingY - FRAME_DEPTH;
+  const hw = w / 2 + FRAME_BORDER;
+  const hd = d / 2 + FRAME_BORDER;
+  fixtures.add(x - hw, under, z - hd, x + hw, ceilingY, z + hd);
+  neon.add(x - w / 2, under - 0.005, z - d / 2, x + w / 2, under + 0.005, z + d / 2, LAMP_FACE, LAMP_GLOW);
+}
+
 /**
  * Builds all static lab geometry as a handful of instanced draw calls:
- * floors, walls, blocks, ceilings, neon trims; plus signs, pits and ceiling light cones.
+ * floors, walls, blocks, ceilings, lamps and edge strips; plus signs, pits and the escape chamber's exit beam.
  * Returns per-room light anchor positions for the LightRig.
  */
 export function buildLabGeometry(sim, mats, geos) {
@@ -119,8 +132,8 @@ export function buildLabGeometry(sim, mats, geos) {
   const glass = new InstanceBatch();
   const roomInfo = [];
   const pitMat = pitMaterial();
+  // Light shafts would fog a bright room; only the escape chamber keeps one (its exit beam, with its own material).
   const coneMats = {};
-  const coneMat = (hex, intensity = 0.1) => (coneMats[`${hex}:${intensity}`] ??= createConeMaterial(hex, intensity));
 
   for (const room of sim.rooms) {
     const [c1, c2] = ACCENT[room.cfg.accent] ?? ACCENT.blue;
@@ -166,43 +179,18 @@ export function buildLabGeometry(sim, mats, geos) {
       neon.add(p.min[0], -0.04, p.max[2], p.max[0], 0.005, p.max[2] + 0.08, COLORS.red, 2.5);
     }
 
-    const inset = 0.22;
-    const strip = (x0, z0, x1, z1, color, k = 2) => neon.add(x0, 0.02, z0, x1, 0.07, z1, color, k);
-    strip(minX + inset, minZ + 0.3, minX + inset + 0.06, maxZ - 0.3, c1);
-    strip(maxX - inset - 0.06, minZ + 0.3, maxX - inset, maxZ - 0.3, c1);
-    const gapStrip = (z, gapX) => {
-      const gx0 = gapX - 1.5;
-      const gx1 = gapX + 1.5;
-      if (gx0 > minX + 0.4) strip(minX + 0.3, z - 0.03, gx0, z + 0.03, c2);
-      if (gx1 < maxX - 0.4) strip(gx1, z - 0.03, maxX - 0.3, z + 0.03, c2);
-    };
-    gapStrip(maxZ - inset, room.spawn.x);
-    if (room.kind !== 'escape') gapStrip(minZ + inset, room.origin.x + (room.cfg.exitX ?? 0));
+    for (const lamp of ceilingPanels(room.bounds)) addLamp(fixtures, neon, h, lamp);
 
-    for (let z = minZ + 2; z < maxZ - 1.5; z += 3) {
-      neon.add(minX + 0.2, 1.1, z - 0.05, minX + 0.25, 2.9, z + 0.05, z % 2 ? c1 : c2, 1.6);
-      neon.add(maxX - 0.25, 1.1, z - 0.05, maxX - 0.2, 2.9, z + 0.05, z % 2 ? c2 : c1, 1.6);
-    }
-    for (let x = minX + 3; x < maxX - 2; x += 4) {
-      neon.add(x - 0.08, h - 0.06, minZ + 1, x + 0.08, h, maxZ - 1, c1, 1.3);
-    }
-
+    // The light itself comes from a few anchors, not from every lamp: the point-light pool is fixed.
     const lightDefs = room.cfg.lights ?? [
-      { pos: [-room.w / 4, h - 0.7, room.d / 5], color: c1 },
-      { pos: [room.w / 4, h - 0.7, -room.d / 5], color: c2 },
-      { pos: [0, h - 0.7, -room.d / 2 + 2.5], color: room.kind === 'escape' ? COLORS.white : 0x9ab8ff },
+      { pos: [-room.w / 4, h - 0.7, room.d / 5] },
+      { pos: [room.w / 4, h - 0.7, -room.d / 5] },
+      { pos: [0, h - 0.7, -room.d / 2 + 2.5] },
     ];
     for (const L of lightDefs) {
       const p = room.toWorld(L.pos[0], L.pos[1], L.pos[2]);
       // The escape chamber is the bright surface-light climax: its lamps burn harder than a puzzle room's.
-      info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color), gain: room.kind === 'escape' ? ESCAPE_LIGHT_GAIN : 1 });
-      fixtures.add(p.x - 0.5, h - 0.08, p.z - 0.5, p.x + 0.5, h, p.z + 0.5);
-      neon.add(p.x - 0.4, h - 0.1, p.z - 0.4, p.x + 0.4, h - 0.08, p.z + 0.4, L.color, 3);
-      // The escape chamber is small and bright: thinner, fainter shafts keep it contrasty instead of a white fog.
-      const escape = room.kind === 'escape';
-      const cone = createLightCone(geos, coneMat(L.color, escape ? 0.04 : 0.1), { x: p.x, y: h - 0.1, z: p.z }, h - 0.1, escape ? 1.25 : Math.min(2.4, h * 0.42));
-      group.add(cone);
-      info.cones.push(cone);
+      info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color ?? LAMP_LIGHT), gain: room.kind === 'escape' ? ESCAPE_LIGHT_GAIN : 1 });
     }
 
     if (room.kind !== 'escape') {
@@ -221,8 +209,7 @@ export function buildLabGeometry(sim, mats, geos) {
       sign.position.set(room.origin.x, 4.2, minZ + 0.22);
       group.add(sign);
       info.signs.push(sign);
-      const beam = createLightCone(geos, coneMat(COLORS.white), { x: room.origin.x, y: h - 0.05, z: room.origin.z }, h, 2.2);
-      beam.material = createConeMaterial(COLORS.white, 0.32, 1.15);
+      const beam = createLightCone(geos, createConeMaterial(COLORS.white, 0.32, 1.15), { x: room.origin.x, y: h - 0.05, z: room.origin.z }, h, 2.2);
       group.add(beam);
       info.cones.push(beam);
     }
@@ -233,9 +220,7 @@ export function buildLabGeometry(sim, mats, geos) {
     floors.addBox(c.floor);
     for (const w of c.walls) walls.addBox(w);
     ceilings.addBox(c.ceiling);
-    neon.add(c.x - 1.15, 0.02, c.z1, c.x - 1.1, 0.07, c.z0, COLORS.cyan, 2);
-    neon.add(c.x + 1.1, 0.02, c.z1, c.x + 1.15, 0.07, c.z0, COLORS.cyan, 2);
-    neon.add(c.x - 0.1, CORRIDOR_HEIGHT - 0.05, c.z1 + 0.4, c.x + 0.1, CORRIDOR_HEIGHT, c.z0 - 0.4, COLORS.cyan, 2.2);
+    addLamp(fixtures, neon, CORRIDOR_HEIGHT, { x: c.x, z: (c.z0 + c.z1) / 2, w: 1.2, d: 1.8 });
   }
 
   const meshes = {

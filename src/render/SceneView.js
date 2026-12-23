@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { COLORS, PLAYER, TICK_RATE } from '../core/config.js';
-import { createMaterials } from './Materials.js';
+import { createMaterials, useSurfaceMaps } from './Materials.js';
 import { createGeometries } from './Geometries.js';
 import { buildLabGeometry } from './RoomBuilder.js';
 import { LightRig } from './LightRig.js';
@@ -299,10 +299,7 @@ export class SceneView {
       [this.mats.ceiling, pack.ceiling],
       [this.mats.block, pack.wall],
     ];
-    for (const [mat, set] of bind) {
-      mat.userData.surfaceMaps = set;
-      mat.needsUpdate = true;
-    }
+    for (const [mat, set] of bind) useSurfaceMaps(mat, set);
   }
 
   setDecor(gltf, quality) {

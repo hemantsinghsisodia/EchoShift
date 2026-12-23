@@ -295,10 +295,10 @@ function propGeometry(node) {
 function decorMaterial(uTime) {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.4,
-    metalness: 0.5,
+    roughness: 0.45,
+    metalness: 0.3,
     emissive: 0x000000,
-    envMapIntensity: 0.85,
+    envMapIntensity: 0.7,
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uTime;
@@ -315,8 +315,9 @@ function decorMaterial(uTime) {
         #else
           vec3 accent = vec3(0.45, 0.75, 1.0);
         #endif
-        vec3 metalCol = vec3(0.42, 0.46, 0.52);
-        vec3 paintCol = mix(vec3(0.12, 0.14, 0.18), accent, 0.42);
+        // The lab kit is off-white paint on charcoal metal; the room's accent only tints the paint.
+        vec3 metalCol = vec3(0.024, 0.028, 0.037);
+        vec3 paintCol = mix(vec3(0.80, 0.77, 0.70), accent, 0.1);
         if (vKind < 0.5) diffuseColor.rgb = metalCol;
         else if (vKind < 1.5) diffuseColor.rgb = paintCol;
         else diffuseColor.rgb = accent * 0.2;`,
@@ -324,12 +325,12 @@ function decorMaterial(uTime) {
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = vKind < 0.5 ? 0.32 : (vKind < 1.5 ? 0.55 : 0.22);`,
+        roughnessFactor = vKind < 0.5 ? 0.45 : (vKind < 1.5 ? 0.5 : 0.22);`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-        metalnessFactor = vKind < 0.5 ? 0.92 : (vKind < 1.5 ? 0.18 : 0.35);`,
+        metalnessFactor = vKind < 0.5 ? 0.6 : (vKind < 1.5 ? 0.02 : 0.35);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -342,7 +343,7 @@ function decorMaterial(uTime) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'lab-decor-v1';
+  mat.customProgramCacheKey = () => 'lab-decor-v2';
   return mat;
 }
 

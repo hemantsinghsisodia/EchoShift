@@ -66,7 +66,7 @@ describe('tier presets', () => {
 
   it('keeps fxBudget compatible with EchoFx', () => {
     for (const name of TIER_ORDER) {
-      expect(fxBudget(TIERS[name].fxBudget).trail).toBe(name === 'low' ? 8 : 16);
+      expect(fxBudget(TIERS[name].fxBudget).particles).toBe(name === 'low' ? 12 : 24);
     }
   });
 

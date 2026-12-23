@@ -65,7 +65,8 @@ function drawn(view) {
   return out;
 }
 
-const skinned = (view) => drawn(view).filter((o) => o.isSkinnedMesh);
+/** The figure's own passes, not its afterimages. */
+const skinned = (view) => drawn(view).filter((o) => o.isSkinnedMesh && Object.values(view.mats).includes(o.material));
 
 const lum = (css) => {
   const c = new THREE.Color().setStyle(css);

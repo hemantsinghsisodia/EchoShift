@@ -3,6 +3,7 @@ import { createEchoMaterials, echoLook } from './EchoMaterial.js';
 import { FLAG_WALKING, FLAG_SPRINTING, FLAG_JUMPING } from '../player/Player.js';
 import { ECHO_KIND, cloneEchoModel, echoModelReady, markPart } from '../render/EchoModel.js';
 import { EchoFx } from './EchoFx.js';
+import { EchoAfterimages } from './EchoAfterimages.js';
 
 const FADE = 0.2;
 const WALK_GROUND_SPEED = 1.55;
@@ -14,6 +15,8 @@ const RUN_EXIT = 2.4;
 const PITCH_AXIS = new THREE.Vector3(1, 0, 0);
 /** How strongly the timeline preview ghost shows, against a live Echo's 1. */
 const PREVIEW_STRENGTH = 0.35;
+/** A replay that goes back more than this many ticks in one frame has been rewound, not played backwards. */
+const REWIND = 8;
 /**
  * The figure's passes, in drawing order: its depth, its rim, then its colour. Every Echo's depth goes down before any
  * colour, so two of them standing in each other resolve per pixel instead of by which is drawn first.
@@ -58,6 +61,7 @@ export class EchoView {
     this.actions = null;
     this.clipName = null;
     this.previewSample = null;
+    this.ghosts = null;
     // Shapes made for the procedural body, freed with it.
     this.ownGeometries = [];
 
@@ -83,6 +87,7 @@ export class EchoView {
     this.frozenK = 0;
     this.flash = 0;
     this.seenSwap = echo.lastSwapTick;
+    this.seenReplay = echo.replayTick;
     this.yaw = echo.yaw;
     this.vel = new THREE.Vector3();
     this.lastPos = new THREE.Vector3(echo.pos.x, echo.pos.y, echo.pos.z);
@@ -134,6 +139,10 @@ export class EchoView {
       this.casters.push(mesh);
       const lens = mesh.geometry.userData.lens;
       if (lens) this.mats.body.uniforms.uLens.value.set(lens.x, lens.y, lens.z, lens.r);
+    }
+    if (!this.preview) {
+      this.ghosts = new EchoAfterimages(rig, this.look, { count: this.quality === 'low' ? 1 : 2 });
+      this.group.add(this.ghosts.group);
     }
     this.headBone = rig.getObjectByName('Head') || rig.getObjectByName('Neck');
     if (this.headBone) {
@@ -379,17 +388,13 @@ export class EchoView {
     for (const c of this.casters) c.castShadow = casts;
     this.badge.material.opacity = dissolve * this.strength;
     if (camera) this.badge.quaternion.copy(camera.quaternion);
-    this.fx.update({
-      dt,
-      speed,
-      swapped,
-      frozen,
-      dissolve,
-      x,
-      y,
-      z,
-      time,
-    });
+    if (this.ghosts) {
+      const rewound = e.replayTick < this.seenReplay - REWIND;
+      this.seenReplay = e.replayTick;
+      this.ghosts.record(dt, { speed, swapped: swapped || rewound, frozen });
+      this.ghosts.update(dissolve);
+    }
+    this.fx.update({ dt, frozen, dissolve, time });
   }
 
   dispose() {
@@ -402,6 +407,7 @@ export class EchoView {
     this.rig?.traverse((node) => node.isSkinnedMesh && node.skeleton.dispose());
     for (const material of Object.values(this.mats)) material.dispose();
     this.freeShapes();
+    this.ghosts?.dispose();
     this.badge.material.map.dispose();
     this.badge.material.dispose();
     this.badge.geometry.dispose();

@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import { NO_REFLECTION_LAYER } from '../render/FloorReflector.js';
 
-/** Horizontal speed above which the motion ribbon records a new point. */
-export const TRAIL_SPEED = 0.5;
-
 let sprite = null;
 
 /** A soft round dot, made once and shared: a bare point is drawn as a square. */
@@ -24,59 +21,29 @@ function moteSprite() {
   return sprite;
 }
 
-/** Extra draw-call budget. Touch quality uses the shorter trail and fewer motes. */
+/** Extra draw-call budget. Touch quality uses fewer motes. */
 export function fxBudget(quality) {
-  if (quality === 'low') return { trail: 8, particles: 12 };
-  return { trail: 16, particles: 24 };
+  return { particles: quality === 'low' ? 12 : 24 };
 }
 
 /**
- * Hologram extras for one Echo: a world-space motion ribbon, a soft glow on the floor under
- * its feet and rising projector motes. All are skipped for the timeline ghost.
+ * Hologram extras for one Echo: a soft glow on the floor under its feet and rising projector
+ * motes. Both are skipped for the timeline ghost.
  */
 export class EchoFx {
   constructor(group, look, quality = 'high', preview = false) {
     this.group = group;
     this.preview = preview;
     this.budget = fxBudget(quality);
-    this.trail = [];
-    this._world = new THREE.Vector3();
-    this._local = new THREE.Vector3();
-    this._inverse = new THREE.Matrix4();
     this.floor = null;
-    this.trailMesh = null;
     this.points = null;
     if (preview) return;
     this._buildFloor(look);
-    this._buildTrail(look);
     this._buildParticles(look);
   }
 
-  /**
-   * Record or drop ribbon points. A swap clears the history so the ribbon never
-   * stretches across the room.
-   */
-  noteMotion({ speed, swapped, x, y, z }) {
+  update({ dt, frozen, dissolve, time }) {
     if (this.preview) return;
-    if (swapped) {
-      this.trail.length = 0;
-      return;
-    }
-    if (speed >= TRAIL_SPEED) {
-      const last = this.trail[this.trail.length - 1];
-      if (!last || (last.x - x) ** 2 + (last.z - z) ** 2 > 0.008) {
-        this.trail.push({ x, y: y + 1.05, z });
-      }
-      while (this.trail.length > this.budget.trail) this.trail.shift();
-    } else if (this.trail.length) {
-      this.trail.shift();
-    }
-  }
-
-  update({ dt, speed, swapped, frozen, dissolve, x, y, z, time }) {
-    this.noteMotion({ speed, swapped, x, y, z });
-    if (this.preview) return;
-    this._writeTrail(dissolve);
     this._stepParticles(dt, dissolve, frozen);
     const floor = this.floor.material.uniforms;
     floor.uOpacity.value = dissolve;
@@ -84,8 +51,6 @@ export class EchoFx {
   }
 
   dispose() {
-    this.trailMesh?.geometry.dispose();
-    this.trailMesh?.material.dispose();
     this.points?.geometry.dispose();
     this.points?.material.dispose();
     this.floor?.geometry.dispose();
@@ -135,84 +100,6 @@ export class EchoFx {
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.position.y = 0.015;
     this.group.add(this.floor);
-  }
-
-  _buildTrail(look) {
-    const n = this.budget.trail;
-    const positions = new Float32Array(n * 2 * 3);
-    const fade = new Float32Array(n * 2);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aFade', new THREE.BufferAttribute(fade, 1));
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: look.line.clone() },
-        uOpacity: { value: 1 },
-      },
-      vertexShader: `
-        attribute float aFade;
-        varying float vFade;
-        void main() {
-          vFade = aFade;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying float vFade;
-        void main() {
-          float a = vFade * uOpacity * 0.6;
-          gl_FragColor = vec4(uColor, a);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.trailMesh = new THREE.Mesh(geo, mat);
-    this.trailMesh.frustumCulled = false;
-    this.trailMesh.visible = false;
-    this.group.add(this.trailMesh);
-  }
-
-  _writeTrail(dissolve) {
-    const mesh = this.trailMesh;
-    const pts = this.trail;
-    mesh.material.uniforms.uOpacity.value = dissolve;
-    if (pts.length < 2) {
-      mesh.visible = false;
-      return;
-    }
-    mesh.visible = true;
-    this.group.updateWorldMatrix(true, false);
-    this._inverse.copy(this.group.matrixWorld).invert();
-    const pos = mesh.geometry.attributes.position;
-    const fade = mesh.geometry.attributes.aFade;
-    const width = 0.07;
-    const n = pts.length;
-    for (let i = 0; i < this.budget.trail; i++) {
-      const a = pts[Math.min(i, n - 1)];
-      const b = pts[Math.min(i + 1, n - 1)];
-      let dx = b.x - a.x;
-      let dz = b.z - a.z;
-      const len = Math.hypot(dx, dz) || 1;
-      dx /= len;
-      dz /= len;
-      const px = -dz * width;
-      const pz = dx * width;
-      const t = n <= 1 ? 1 : i / (n - 1);
-      for (const side of [-1, 1]) {
-        this._world.set(a.x + px * side, a.y, a.z + pz * side);
-        this._local.copy(this._world).applyMatrix4(this._inverse);
-        const vi = i * 2 + (side < 0 ? 0 : 1);
-        pos.setXYZ(vi, this._local.x, this._local.y, this._local.z);
-        fade.setX(vi, i < n ? t : 0);
-      }
-    }
-    pos.needsUpdate = true;
-    fade.needsUpdate = true;
-    mesh.geometry.setDrawRange(0, n * 2);
   }
 
   _buildParticles(look) {

@@ -10,7 +10,7 @@ export default {
     'Stand on the glowing plate and wait for the cycle timer to reach zero.',
     'Your Echo appears at the entrance and repeats that walk, then stands on the plate.',
     'While the Echo holds the plate, walk through the open gate.',
-    'Look at the white energy node and press E to charge it.',
+    'Look at the amber energy node and press E to charge it.',
   ],
   w: 14,
   d: 12,

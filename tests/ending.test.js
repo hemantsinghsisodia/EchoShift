@@ -78,6 +78,16 @@ describe('ending visuals', () => {
     expect(fx.relief).toBe(0);
   });
 
+  it('leaves the amber door strips faintly lit in the blackout, to guide the player', () => {
+    const { fx, mats } = build();
+    fx.start();
+    fx.update(1 / 60, 0, 2, false);
+    const share = mats.amber.color.r / mats.amber.userData.baseColor.r;
+    expect(share).toBeGreaterThan(0.05);
+    expect(share).toBeLessThan(0.15);
+    expect(mats.blue.color.r / mats.blue.userData.baseColor.r).toBeCloseTo(0.3);
+  });
+
   it('blacks out fog and reflections when the power fails', () => {
     const { fx, scene, labEnv } = build();
     fx.start();

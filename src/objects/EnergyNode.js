@@ -2,7 +2,7 @@ import { InteractiveObject } from './InteractiveObject.js';
 import { makeBox } from '../physics/Collision.js';
 
 /**
- * Energy node: white when it can be charged, green once charged, blue while disabled.
+ * Energy node: amber when it can be charged, green once charged, blue while disabled.
  * Objective nodes complete the room when charged; relay nodes just latch their signal.
  */
 export class EnergyNode extends InteractiveObject {

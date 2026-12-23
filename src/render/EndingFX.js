@@ -51,7 +51,8 @@ export class EndingFX {
     this.lightRig.emergency = emergency;
     for (const key of ['blue', 'blueDim', 'green', 'amber', 'purple', 'cyan', 'wireOn', 'wireOff']) {
       const m = this.mats[key];
-      m.color.copy(m.userData.baseColor).multiplyScalar(Math.max(0.3, power));
+      // Amber keeps only a trace: the door strips still guide the player without lighting up the blackout.
+      m.color.copy(m.userData.baseColor).multiplyScalar(Math.max(key === 'amber' ? 0.1 : 0.3, power));
     }
     energyShared.uPower.value = Math.max(0.3, power);
     const neon = this.mats.neon;

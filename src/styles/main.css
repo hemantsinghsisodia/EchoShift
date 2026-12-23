@@ -128,7 +128,9 @@ html, body {
   margin-top: 8px;
   letter-spacing: 0.6em;
   font-size: 13px;
-  color: rgba(180, 210, 255, 0.75);
+  color: #f2f7ff;
+  /* The scene behind the menu is pale: small type needs its own dark surround. */
+  text-shadow: 0 1px 2px rgba(2, 3, 8, 0.95), 0 0 8px rgba(2, 3, 8, 0.95), 0 0 18px rgba(2, 3, 8, 0.8);
 }
 
 .menu-buttons { display: flex; flex-direction: column; gap: 14px; align-items: stretch; min-width: 280px; }
@@ -137,7 +139,8 @@ html, body {
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.25em;
-  color: rgba(140, 170, 220, 0.45);
+  color: #dbe7fb;
+  text-shadow: 0 1px 2px rgba(2, 3, 8, 0.95), 0 0 8px rgba(2, 3, 8, 0.95), 0 0 18px rgba(2, 3, 8, 0.8);
 }
 
 .btn {

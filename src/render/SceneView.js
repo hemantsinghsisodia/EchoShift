@@ -13,6 +13,7 @@ import { applyFloorReflection } from './FloorReflector.js';
 import { setLabRooms } from './LabMap.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
+import { createKitMaterial, createPropKit } from './PropKit.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -56,6 +57,9 @@ export class SceneView {
     this.particles = new Particles(this.scene, renderer.pixelRatio);
     renderer.onPixelRatioChange((ratio) => this.particles.setPixelRatio(ratio));
     const ctx = { mats: this.mats, geos: this.geos, particles: this.particles, energy: createEnergyMaterials(COLORS), ...nodeCones };
+    /** What an object view is built from; `setKit` builds them again with the models added. */
+    this.viewCtx = ctx;
+    this.kit = null;
 
     this.roomGroups = [];
     this.views = [];
@@ -203,16 +207,43 @@ export class SceneView {
     this.renderer.setRoomAccent(COLORS[this.sim.rooms[index].cfg.accent] ?? COLORS.blue);
     this.renderer.post.setExposureBoost(this.sim.rooms[index].kind === 'escape' ? ESCAPE_EXPOSURE : 1);
     this.renderer.setGodRaySource(this.godRayMeshes[index]);
-    // Ceiling lights / escape beam plus each node and furnace shaft of this room light the dust.
-    this.dustCones = [
-      ...info[index].cones,
-      ...this.views[index].flatMap((v) => [v.cone, v.coneLit, v.coneGreen].filter(Boolean)),
-    ];
+    this.dustCones = this.conesIn(index);
     this.visibleRoom = index;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
     info.forEach((ri, i) => {
       for (const c of ri.cones) c.visible = Math.abs(i - index) <= 1;
     });
+  }
+
+  /** Ceiling lights / escape beam plus each node and furnace shaft of a room: what lights its dust. */
+  conesIn(index) {
+    return [...this.lab.roomInfo[index].cones, ...this.views[index].flatMap((v) => [v.cone, v.coneLit, v.coneGreen].filter(Boolean))];
+  }
+
+  /**
+   * The puzzle objects' models have arrived: every object view is built again from them, in place. Each reads its
+   * object, so doors, plates, levers and nodes come up in the state they are in. Without a kit nothing changes.
+   */
+  setKit(kit) {
+    if (this.kit || !kit) return;
+    this.kit = kit;
+    const kitMaterial = createKitMaterial();
+    // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
+    this.renderer.labEnv.bind([kitMaterial]);
+    const ctx = { ...this.viewCtx, kit, kitMaterial };
+    this.sim.rooms.forEach((room, i) => {
+      for (const obj of room.objects) {
+        const old = obj.view;
+        if (!old) continue;
+        const view = createObjectView(obj, ctx);
+        obj.view = view;
+        this.roomGroups[i].remove(old.group);
+        this.roomGroups[i].add(view.group);
+        this.views[i][this.views[i].indexOf(old)] = view;
+        old.dispose?.();
+      }
+    });
+    if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);
   }
 
   clearEchoViews() {
@@ -307,8 +338,11 @@ export class SceneView {
     for (const [mat, set] of bind) useSurfaceMaps(mat, set);
   }
 
+  /** The kit file has loaded: the puzzle objects take their models from it, and the rooms get their dressing. */
   setDecor(gltf, quality) {
-    if (this.decor || !gltf) return;
+    if (!gltf) return;
+    this.setKit(createPropKit(gltf));
+    if (this.decor) return;
     const decor = buildDecor(gltf, this.sim.rooms, quality);
     if (!decor) return;
     this.decor = decor;

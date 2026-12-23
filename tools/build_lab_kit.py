@@ -686,9 +686,11 @@ def pedestal_at(y):
 
 @part('console_body', ground='floor')
 def console_body(g):
-    prism(g, 'metal', octagon(0.3, 0.3, 0.045), 'y', 0, 0.075, bevel=0.018, skip={'cap0'})
-    for x in (-0.228, 0.228):
-        for z in (-0.228, 0.228):
+    # Small enough that no corner passes 0.35 m from the middle, so the foot stays by its collision box however the
+    # console is turned.
+    prism(g, 'metal', octagon(0.27, 0.27, 0.06), 'y', 0, 0.075, bevel=0.018, skip={'cap0'})
+    for x in (-0.2, 0.2):
+        for z in (-0.2, 0.2):
             bolt(g, (x, 0.075, z), 'y', r=0.036, h=0.017, sides=6)
     prism(g, 'paint', octagon(0.19, 0.165, 0.035), 'y', 0.06, 0.15, bevel=0.016, skip={'cap0'})
     start = g.mark()

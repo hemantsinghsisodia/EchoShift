@@ -8,7 +8,9 @@ const VERTEX = /* glsl */ `
   varying vec3 vV;
   varying float vH;
   varying float vSeed;
+  varying vec3 vP;
   void main() {
+    vP = position;
     vH = position.y + 0.5;
     vSeed = fract(modelMatrix[3].x * 0.137 + modelMatrix[3].z * 0.291);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -71,11 +73,42 @@ const FLAME_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Unlit HDR energy material. `kind` 'core' is opaque (orbs, vortex cores), 'flame' is translucent and
- * soft (columns of fire/plasma). `hot` is the peak HDR value of the hot part.
+ * A glass ball with a swirling core in the state colour. The ball itself is mostly opaque, so the colour still reads
+ * against a white wall; a pale rim and one glint make it glass. Centred on its own origin.
+ */
+const ORB_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uHot;
+  uniform float uPower;
+  varying vec3 vN;
+  varying vec3 vV;
+  varying vec3 vP;
+  varying float vSeed;
+  void main() {
+    vec3 n = normalize(vN);
+    float ndv = clamp(abs(dot(n, normalize(vV))), 0.0, 1.0);
+    vec3 p = normalize(vP);
+    float around = atan(p.z, p.x);
+    // Two arms of light winding up the ball as it turns.
+    float swirl = sin(2.0 * around + 7.0 * p.y - uTime * 2.2 + 1.6 * sin(4.0 * p.y + uTime * 1.3 + vSeed * 6.0));
+    float arm = smoothstep(0.1, 0.95, swirl);
+    float core = pow(ndv, 2.5);
+    vec3 col = uColor * (0.55 + 0.45 * core + uHot * 0.55 * arm * core + 0.25 * arm);
+    float rim = pow(1.0 - ndv, 3.0);
+    col = mix(col, vec3(0.9, 0.95, 1.0), rim * 0.6);
+    col += vec3(1.4) * pow(max(dot(n, normalize(vec3(-0.35, 0.55, 0.76))), 0.0), 60.0);
+    gl_FragColor = vec4(col * uPower, clamp(0.72 + 0.28 * max(core, arm) + 0.2 * rim, 0.0, 0.97));
+  }
+`;
+
+/**
+ * Unlit HDR energy material. `kind` 'core' is opaque (vortex cores, plain orbs), 'flame' is translucent and soft
+ * (columns of fire/plasma), 'orb' is the node's glass ball. `hot` is the peak HDR value of the hot part.
  */
 export function createEnergyMaterial(hex, { kind = 'core', hot = 4, pulse = 8 } = {}) {
   const flame = kind === 'flame';
+  const orb = kind === 'orb';
   const m = new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(hex) },
@@ -84,8 +117,8 @@ export function createEnergyMaterial(hex, { kind = 'core', hot = 4, pulse = 8 } 
       ...energyShared,
     },
     vertexShader: VERTEX,
-    fragmentShader: flame ? FLAME_FRAGMENT : CORE_FRAGMENT,
-    transparent: flame,
+    fragmentShader: orb ? ORB_FRAGMENT : flame ? FLAME_FRAGMENT : CORE_FRAGMENT,
+    transparent: flame || orb,
     blending: THREE.NormalBlending,
     depthWrite: !flame,
     side: flame ? THREE.DoubleSide : THREE.FrontSide,
@@ -144,13 +177,14 @@ export function doorSweepAmount(openAmount) {
 }
 
 /**
- * Shared energy materials by state colour, in both core (opaque orb) and flame (additive column)
- * flavours. Views swap between them as an object's state changes, so nothing allocates per frame.
+ * Shared energy materials by state colour: core (opaque), flame (additive column) and orb (the node's glass ball).
+ * Views swap between them as an object's state changes, so nothing allocates per frame.
  */
 export function createEnergyMaterials(colors) {
   const make = (hex, hot) => ({
     core: createEnergyMaterial(hex, { kind: 'core', hot }),
     flame: createEnergyMaterial(hex, { kind: 'flame', hot: hot * 0.9, pulse: 11 }),
+    orb: createEnergyMaterial(hex, { kind: 'orb', hot }),
   });
   return {
     red: make(colors.red, 2.6),

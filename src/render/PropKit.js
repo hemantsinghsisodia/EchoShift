@@ -52,6 +52,15 @@ export class PropKit {
     return this.cache.get(name);
   }
 
+  /**
+   * A geometry assembled from parts (a door frame, a post cut to height), built once per `key` and kept as long as
+   * the kit. Keys hold a ':', which no part name does.
+   */
+  merged(key, build) {
+    if (!this.cache.has(key)) this.cache.set(key, build());
+    return this.cache.get(key);
+  }
+
   /** Where the file hangs a part: the lever's hinge, the lens seat, the orb's centre. */
   anchor(name) {
     const node = this.nodes.get(name);

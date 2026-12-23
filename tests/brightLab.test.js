@@ -376,6 +376,29 @@ describe('ceiling lamps as the light source', () => {
   });
 });
 
+describe('pits against a pale sky', () => {
+  it('closes the sides of a pit right up to the room walls, and lets it fall into shadow', () => {
+    const mats = createMaterials(TIERS.high);
+    const { sim, lab } = buildStubbedLab(mats);
+    const pits = sim.rooms.flatMap((r) => r.geometry.pits);
+    expect(pits.length).toBeGreaterThan(0);
+    const m = new THREE.Matrix4();
+    const boxes = Array.from({ length: lab.meshes.walls.count }, (_, i) => {
+      lab.meshes.walls.getMatrixAt(i, m);
+      const e = m.elements;
+      return { x: e[12], y1: e[13] + e[5] / 2, y0: e[13] - e[5] / 2, z: e[14] };
+    });
+    for (const p of pits) {
+      // No floor slab runs along the sides, so these walls have to reach floor level themselves.
+      for (const x of [p.min[0] - 0.1, p.max[0] + 0.1]) {
+        const side = boxes.find((b) => Math.abs(b.x - x) < 1e-3 && Math.abs(b.z - (p.min[2] + p.max[2]) / 2) < 1e-3);
+        expect(side.y1).toBeCloseTo(0, 5);
+      }
+    }
+    expect(fragmentOf(mats.wall, false)).toContain('if (vWPos.y < -0.01)');
+  });
+});
+
 describe('lasers on pale walls', () => {
   const viewCtx = () => ({ mats: createMaterials(TIERS.high), geos: createGeometries(), energy: createEnergyMaterials(COLORS), ...createNodeConeMaterials() });
   const lasers = new Simulation().rooms.flatMap((r) => r.lasers);

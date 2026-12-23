@@ -99,7 +99,7 @@ float labSkirt = 0.0;
 float labRail = 0.0;`,
 };
 
-/** Only upright faces at or above the floor: the walls of the pits (below y = 0) stay as they are. */
+/** Only upright faces at or above the floor: the walls of the pits (below y = 0) carry no trim. */
 const TRIM_COLOR = {
   wall: `
         {
@@ -153,7 +153,9 @@ const CONTACT_COLOR = {
           vec4 labM = labMapAt(vWPos.xz + normalize(vWNorm).xz * 0.35);
           float labOcc = vWPos.y < 1.2 ? max(labM.r, labM.g) : labM.r;
           diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.08, 0.45, labOcc);
-        }`,
+        }
+        // Pits fall into shadow, so the drop reads at once although their faces are the same pale panels.
+        if (vWPos.y < -0.01) diffuseColor.rgb *= mix(0.45, 0.08, smoothstep(0.0, 2.5, -vWPos.y));`,
   ceiling: `
         if (vWNorm.y < -0.5) {
           diffuseColor.rgb *= 1.0 - 0.3 * smoothstep(0.02, 0.5, labMapAt(vWPos.xz).r);
@@ -174,10 +176,10 @@ const LAMP_REFLECTION = `
             vec4 rc = uLabRoom[i];
             if (vWPos.x < rc.x || vWPos.x > rc.z || vWPos.z < rc.y || vWPos.z > rc.w) continue;
             float reach = uLabRoomH[i] / labR.y;
-            for (int k = -3; k <= 3; k++) {
-              vec2 hit = vWPos.xz + labR.xz * reach * (1.0 + 0.05 * float(k));
+            for (int k = -4; k <= 4; k++) {
+              vec2 hit = vWPos.xz + labR.xz * reach * (1.0 + 0.035 * float(k));
               float inside = step(rc.x, hit.x) * step(hit.x, rc.z) * step(rc.y, hit.y) * step(hit.y, rc.w);
-              labLamp += inside * labMapAt(hit).b * (4.0 - abs(float(k))) / 16.0;
+              labLamp += inside * labMapAt(hit).b * (5.0 - abs(float(k))) / 25.0;
             }
           }
           float fres = 0.08 + 0.92 * pow(1.0 - clamp(labV.y, 0.0, 1.0), 3.0);

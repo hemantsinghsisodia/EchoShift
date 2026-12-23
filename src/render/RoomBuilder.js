@@ -173,8 +173,9 @@ export function buildLabGeometry(sim, mats, geos) {
       const t = 0.2;
       walls.add(p.min[0], -6, p.min[2] - t, p.max[0], -0.5, p.min[2]);
       walls.add(p.min[0], -6, p.max[2], p.max[0], -0.5, p.max[2] + t);
-      walls.add(p.min[0] - t, -6, p.min[2], p.min[0], -0.5, p.max[2]);
-      walls.add(p.max[0], -6, p.min[2], p.max[0] + t, -0.5, p.max[2]);
+      // No floor slab runs along the sides: these reach floor level, or the pale sky shows under the room wall.
+      walls.add(p.min[0] - t, -6, p.min[2], p.min[0], 0, p.max[2]);
+      walls.add(p.max[0], -6, p.min[2], p.max[0] + t, 0, p.max[2]);
       neon.add(p.min[0], -0.04, p.min[2] - 0.08, p.max[0], 0.005, p.min[2], COLORS.red, 2.5);
       neon.add(p.min[0], -0.04, p.max[2], p.max[0], 0.005, p.max[2] + 0.08, COLORS.red, 2.5);
     }

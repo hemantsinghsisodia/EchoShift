@@ -297,6 +297,8 @@ class LaserView {
     this.mats = mats;
     this.particles = particles;
     this.sparkAccum = Math.random();
+    /** Sparks thrown so far: a running count, so the ends take turns across frames that each spawn one. */
+    this.sparkCount = 0;
     this.seed = Math.random() * 20;
     const b = obj.box;
     const sx = b.max[0] - b.min[0];
@@ -368,7 +370,7 @@ class LaserView {
     const { count, accum } = sparkBudget(this.sparkAccum, dt);
     this.sparkAccum = accum;
     for (let n = 0; n < count; n++) {
-      const e = this.emitters[n % this.emitters.length];
+      const e = this.emitters[this.sparkCount++ % this.emitters.length];
       this.particles.burst(e, { count: 2, color: 0xff7a55, speed: 0.9, up: 0.5, spread: 0.04, life: 0.45, gravity: 4, size: 0.06 });
     }
   }

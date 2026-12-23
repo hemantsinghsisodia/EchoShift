@@ -21,6 +21,16 @@ import { FLAG_WALKING } from '../player/Player.js';
 export const ESCAPE_EXPOSURE = 1.3;
 
 /**
+ * Whether any glass can be seen from room `current`: its own, or a neighbour's through the door between the two while
+ * that door is not fully closed. Each such door is the exit of the earlier room (later rooms have no entry door).
+ */
+export function glassInView(rooms, current) {
+  const hasGlass = (i) => (rooms[i]?.geometry.glass.length ?? 0) > 0;
+  const openFrom = (i) => (rooms[i]?.exitDoor?.openAmount ?? 0) > 0;
+  return hasGlass(current) || (hasGlass(current - 1) && openFrom(current - 1)) || (hasGlass(current + 1) && openFrom(current));
+}
+
+/**
  * Binds the simulation to the Three.js scene: builds the lab, keeps object/echo views in sync,
  * drives the first-person camera (interpolated, head-bob, shake) and reacts to sim events with FX.
  */
@@ -194,10 +204,6 @@ export class SceneView {
       ...this.views[index].flatMap((v) => [v.cone, v.coneLit, v.coneGreen].filter(Boolean)),
     ];
     this.visibleRoom = index;
-    // Refractive glass makes three re-render the opaque scene for every frame it is in the frustum (even behind
-    // walls), so it is only drawn while the current room has glass.
-    const glass = this.lab.meshes.glass;
-    if (glass && this.mats.glass.transmission > 0) glass.visible = info[index].hasGlass;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
     info.forEach((ri, i) => {
       for (const c of ri.cones) c.visible = Math.abs(i - index) <= 1;
@@ -268,12 +274,16 @@ export class SceneView {
     this.syncEchoes(time, alpha, dt);
     this.timelineGhost?.syncPreview();
     this.lightRig.update(time);
+    // Refractive glass makes three re-render the opaque scene for every frame it is in the frustum (even behind
+    // walls), so it is only drawn while glass can be seen. Per frame, because the doors move.
+    const glass = this.lab.meshes.glass;
+    if (glass && this.mats.glass.transmission > 0) glass.visible = glassInView(this.sim.rooms, cur);
     coneShared.uTime.value = time;
     energyShared.uTime.value = time;
     this.particles.setCones(this.dustCones);
     this.particles.update(dt, time);
     const ending = this.sim.state === 'ending' || this.sim.state === 'escaped';
-    this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null);
+    this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null, this.sim.room.kind === 'escape');
     // God rays die with the lab's power (the reactor's rays go out as the lights fail).
     this.renderer.post.godRayPower = Math.max(0, this.lightRig.power) * (1 - this.lightRig.emergency);
     this.lab.pitMat.uniforms.uTime.value = time;

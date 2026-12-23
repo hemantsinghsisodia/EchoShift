@@ -6,7 +6,6 @@ import {
   EffectPass,
   GodRaysEffect,
   KernelSize,
-  LUT3DEffect,
   NoiseEffect,
   NormalPass,
   RenderPass,
@@ -15,7 +14,7 @@ import {
   SSAOEffect,
   VignetteEffect,
 } from 'postprocessing';
-import { AccentGradeEffect, LensDirtEffect, LensEffect, NeonToneMapEffect, createDirtTexture, createGradeLut } from './PostEffects.js';
+import { AccentGradeEffect, LensDirtEffect, LensEffect, NeonToneMapEffect, createDirtTexture, createGradeEffect, createGradeLut } from './PostEffects.js';
 import { setConeLook, setConeResolution } from './LightCones.js';
 
 /**
@@ -61,6 +60,28 @@ void main(){vec2 o=uTexel*0.5;gl_FragColor=(lumaTap(vUv+vec2(-o.x,-o.y))+lumaTap
   material.needsUpdate = true;
   pass.resolution.scale = 0.5;
   pass.halfRes = true;
+  return true;
+}
+
+/**
+ * SMAA's edge detection compares neighbouring samples against 0.05-0.1, thresholds meant for display (sRGB) values, but
+ * the buffer it reads here is linear, where dark edges differ by far less and were left jagged. Encode each sample
+ * before the comparison. Only edge detection changes; the blending pass still works on the linear buffer.
+ */
+export function useSrgbEdgeDetection(smaa) {
+  const material = smaa.edgeDetectionMaterial;
+  const sample = /texture2D\(inputBuffer,(vUv\d?)\)\.rgb/g;
+  const main = material.fragmentShader.indexOf('void main()');
+  if (main < 0 || !material.fragmentShader.match(sample)) return false;
+  material.fragmentShader = (
+    material.fragmentShader.slice(0, main) +
+    `#if EDGE_DETECTION_MODE != 0
+vec3 edgeSample(vec2 uv){vec3 c=max(texture2D(inputBuffer,uv).rgb,0.0);return mix(1.055*pow(c,vec3(1.0/2.4))-0.055,c*12.92,vec3(lessThanEqual(c,vec3(0.0031308))));}
+#endif
+` +
+    material.fragmentShader.slice(main).replace(sample, 'edgeSample($1)')
+  );
+  material.needsUpdate = true;
   return true;
 }
 
@@ -275,7 +296,7 @@ export class PostFX {
 
     this.toneFx = new NeonToneMapEffect({ exposure: TONE_EXPOSURE * this.exposure, keep: TONE_KEEP });
     effects.push(this.toneFx);
-    effects.push(new LUT3DEffect(this.lut));
+    effects.push(createGradeEffect(this.lut));
     this.accentFx = new AccentGradeEffect();
     this.accentFx.tint.copy(this.accent);
     effects.push(this.accentFx);
@@ -293,7 +314,9 @@ export class PostFX {
 
     if (tier.smaa) {
       const preset = SMAA_PRESETS[tier.smaaPreset] ?? SMAAPreset.MEDIUM;
-      const smaa = new EffectPass(camera, new SMAAEffect({ preset }));
+      const edges = new SMAAEffect({ preset });
+      useSrgbEdgeDetection(edges);
+      const smaa = new EffectPass(camera, edges);
       smaa.dithering = true;
       composer.addPass(smaa);
     }
@@ -374,8 +397,11 @@ export class PostFX {
     if (this.toneFx) this.toneFx.uniforms.get('uExposure').value = TONE_EXPOSURE * this.exposure;
     const rays = this.godRays;
     if (rays) {
-      if (this.godRayWant !== this.godRayMesh && this.godRayLevel < 0.01) {
+      // Swap once the old source no longer shows: faded out, or unpowered (the ending's blackout), so that the escape
+      // chamber's rays swell in as its power returns instead of after a long fade of rays nobody can see.
+      if (this.godRayWant !== this.godRayMesh && this.godRayLevel * this.godRayPower < 0.01) {
         this.godRayMesh = this.godRayWant;
+        this.godRayLevel = 0;
         if (this.godRayMesh) rays.lightSource = this.godRayMesh;
       }
       const want = this.godRayMesh && this.godRayMesh === this.godRayWant ? 1 : 0;

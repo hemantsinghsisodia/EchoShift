@@ -287,8 +287,8 @@ export class Game {
     this.time += dt;
     const menu = this.state === 'menu';
     const look = menu ? { yaw: Math.sin(this.time * 0.12) * 0.55, pitch: 0.02 + Math.sin(this.time * 0.07) * 0.05 } : { yaw: this.input.yaw, pitch: this.input.pitch };
-    const stepDown = this.adaptive.sample(dt, this.time);
-    if (stepDown) this.applyTier(stepDown);
+    const autoTier = this.adaptive.sample(dt, this.time);
+    if (autoTier) this.applyTier(autoTier);
     this.view.render(alpha, dt, this.time, look);
     this.audio.setListener(this.sim.player.pos, look.yaw);
     if (!menu) {
@@ -301,7 +301,7 @@ export class Game {
     if (this.settings.showFps) this.updatePerf(dt);
   }
 
-  /** React to a changed graphics setting: re-resolve the tier and toggle adaptive step-down. */
+  /** React to a changed graphics setting: re-resolve the tier and toggle adaptive quality. */
   syncGraphics() {
     const setting = this.settings.graphics;
     if (setting === this.graphicsSetting) return;

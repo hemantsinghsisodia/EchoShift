@@ -14,6 +14,29 @@ function run(aq, fps, seconds, start = 0) {
   return { step: null, t };
 }
 
+/**
+ * Drives the class as Game does: every suggested tier is applied straight back with setTier.
+ * `fpsAt(tier)` is the frame rate the machine manages on that tier.
+ */
+function play(aq, fpsAt, seconds, start = 0) {
+  let t = start;
+  const steps = [];
+  while (t < start + seconds) {
+    const dt = 1 / fpsAt(aq.tier);
+    t += dt;
+    const step = aq.sample(dt, t);
+    if (step) {
+      aq.setTier(step);
+      steps.push(step);
+    }
+  }
+  return { steps, t };
+}
+
+const capped = (fps) => () => fps;
+/** A GPU-bound machine: the frame rate depends on the tier. */
+const gpu = (table) => (tier) => table[tier];
+
 describe('tier presets', () => {
   it('defines every tier in order with a matching name', () => {
     expect(TIER_ORDER).toEqual(['low', 'medium', 'high', 'ultra']);
@@ -228,14 +251,7 @@ describe('AdaptiveQuality', () => {
 
   it('steps down in sequence and stops at low', () => {
     const aq = new AdaptiveQuality('ultra');
-    let t = 0;
-    const steps = [];
-    for (let i = 0; i < 6; i++) {
-      const r = run(aq, 20, 15, t);
-      t = r.t;
-      if (r.step) steps.push(r.step);
-    }
-    expect(steps).toEqual(['high', 'medium', 'low']);
+    expect(play(aq, gpu({ ultra: 20, high: 25, medium: 30, low: 40 }), 90).steps).toEqual(['high', 'medium', 'low']);
     expect(aq.tier).toBe('low');
   });
 
@@ -251,21 +267,34 @@ describe('AdaptiveQuality', () => {
     expect(aq.tier).toBe('high');
   });
 
-  it('ignores huge frame spikes', () => {
+  it('ignores isolated huge frame spikes', () => {
     const aq = new AdaptiveQuality('high');
     let t = 0;
-    for (let i = 0; i < 20; i++) {
-      t += 0.5;
-      expect(aq.sample(0.5, t)).toBeNull();
-    }
-    expect(aq.sample(0.25, t + 1)).toBeNull();
-    expect(aq.frames).toHaveLength(0);
-    // Healthy frames mixed with hidden-tab spikes stay healthy.
+    // Hidden-tab returns and short stalls (up to three long frames in a row) between healthy frames are not counted.
     for (let i = 0; i < 600; i++) {
-      t += 1 / 60;
-      expect(aq.sample(i % 30 === 0 ? 1.5 : 1 / 60, t)).toBeNull();
+      const dt = i % 30 < 3 ? (i % 60 < 30 ? 1.5 : 0.25) : 1 / 60;
+      t += dt;
+      expect(aq.sample(dt, t)).toBeNull();
     }
+    expect(aq.frames.every((dt) => dt < 0.25)).toBe(true);
     expect(aq.tier).toBe('high');
+  });
+
+  it('counts long frames that keep coming, clamped, until a normal frame ends the run', () => {
+    const aq = new AdaptiveQuality('high');
+    const feed = (...dts) => dts.forEach((dt, i) => aq.sample(dt, i));
+    feed(0.4, 0.4, 0.4);
+    expect(aq.frames).toEqual([]);
+    feed(0.4, 0.25);
+    expect(aq.frames).toEqual([0.25, 0.25]);
+    feed(0.1, 0.4, 0.4, 0.4);
+    expect(aq.frames).toEqual([0.25, 0.25, 0.1]);
+  });
+
+  it('steps down a machine so slow that every frame arrives clamped, and never mistakes it for a frame cap', () => {
+    const aq = new AdaptiveQuality('high');
+    expect(play(aq, capped(4), 120).steps).toEqual(['medium', 'low']);
+    expect(aq.tier).toBe('low');
   });
 
   it('ignores zero and invalid frame times', () => {
@@ -296,6 +325,97 @@ describe('AdaptiveQuality', () => {
     aq.setTier('ultra');
     expect(aq.frames).toHaveLength(0);
     expect(run(aq, 30, 10).step).toBe('high');
+  });
+
+  it('returns to the starting tier and stays there when a frame cap, not the GPU, sets the frame rate', () => {
+    for (const fps of [30, 48]) {
+      const aq = new AdaptiveQuality('high', { startupGrace: 5 });
+      const first = play(aq, capped(fps), 45);
+      expect(first.steps).toEqual(['medium', 'low', 'high']);
+      expect(play(aq, capped(fps), 60, first.t).steps).toEqual([]);
+      expect(aq.tier).toBe('high');
+    }
+  });
+
+  it('waits out the cooldown before and after stepping back up', () => {
+    const aq = new AdaptiveQuality('high');
+    let t = 0;
+    const at = [];
+    while (t < 40) {
+      t += 1 / 30;
+      const step = aq.sample(1 / 30, t);
+      if (step) {
+        aq.setTier(step);
+        at.push(t);
+      }
+    }
+    expect(at).toHaveLength(3);
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(8);
+  });
+
+  it('stays down when lowering quality made the GPU at least 10% faster', () => {
+    for (const table of [{ high: 30, medium: 36, low: 45 }, { high: 30, medium: 30, low: 60 }]) {
+      const aq = new AdaptiveQuality('high');
+      expect(play(aq, gpu(table), 120).steps).toEqual(['medium', 'low']);
+      expect(aq.tier).toBe('low');
+    }
+  });
+
+  it('forgets the starting point once a step down reached a healthy rate, so a later cap never climbs past it', () => {
+    const aq = new AdaptiveQuality('high');
+    const first = play(aq, gpu({ high: 40, medium: 60 }), 40);
+    expect(first.steps).toEqual(['medium']);
+    expect(play(aq, capped(30), 120, first.t).steps).toEqual(['low', 'medium']);
+  });
+
+  it('takes the baseline from the slow frames, not from the window that is still half fast', () => {
+    const aq = new AdaptiveQuality('high');
+    const fast = play(aq, capped(60), 10);
+    expect(play(aq, gpu({ high: 40, medium: 42, low: 45 }), 90, fast.t).steps).toEqual(['medium', 'low']);
+    expect(aq.tier).toBe('low');
+  });
+
+  it('after settling, starts again only when the frame rate falls well below the capped one', () => {
+    const aq = new AdaptiveQuality('high');
+    let { t } = play(aq, capped(30), 40);
+    expect(aq.tier).toBe('high');
+    const dip = play(aq, capped(25), 30, t);
+    expect(dip.steps).toEqual([]);
+    const drop = play(aq, gpu({ high: 18, medium: 21, low: 28 }), 90, dip.t);
+    expect(drop.steps).toEqual(['medium', 'low']);
+    expect(aq.tier).toBe('low');
+  });
+
+  it('measures the re-armed drop against its own baseline', () => {
+    const aq = new AdaptiveQuality('high');
+    const { t } = play(aq, capped(48), 40);
+    expect(play(aq, capped(30), 90, t).steps).toEqual(['medium', 'low', 'high']);
+  });
+
+  it('forgets the baseline and the settled rate when the user changes tier or toggles auto', () => {
+    // A user choice mid-way: the climb back goes to the tier they picked, not the old starting one.
+    const picked = new AdaptiveQuality('high');
+    const step = run(picked, 30, 10);
+    picked.setTier(step.step);
+    picked.setTier('ultra');
+    expect(play(picked, capped(30), 60, step.t).steps).toEqual(['high', 'medium', 'low', 'ultra']);
+
+    const settled = new AdaptiveQuality('high');
+    let t = play(settled, capped(30), 40).t;
+    settled.setEnabled(false);
+    settled.setEnabled(true);
+    expect(play(settled, capped(30), 40, t).steps).toEqual(['medium', 'low', 'high']);
+
+    const other = new AdaptiveQuality('high');
+    t = play(other, capped(30), 40).t;
+    other.setTier('medium');
+    expect(play(other, capped(30), 40, t).steps).toEqual(['low', 'medium']);
+  });
+
+  it('never moves a session that started on low', () => {
+    const aq = new AdaptiveQuality('low');
+    expect(play(aq, capped(30), 60).steps).toEqual([]);
+    expect(aq.tier).toBe('low');
   });
 
   it('holds off during the startup grace period', () => {

@@ -140,10 +140,24 @@ export function pixelRatioChange(prev, tier, devicePixelRatio, touch) {
   return { ratio, changed: ratio !== prev };
 }
 
+/** Frames at or above `maxDt` it takes in a row before they count: fewer are a stall, not the frame rate. */
+const LONG_RUN = 4;
+/** 'low' must be at least this much faster than the starting tier for the steps down to have been worth it. */
+const MIN_GAIN = 1.1;
+/** After settling on a capped frame rate, only falling under this share of it starts a new step down. */
+const REARM_BELOW = 0.8;
+
 /**
- * Watches frame times and suggests a lower tier after sustained low FPS. It only ever steps
- * down, one tier at a time, never below 'low', and waits out a cooldown after any change.
- * Frames at or above `maxDt` (tab hidden, long stalls; FixedLoop clamps dt to 0.25) are ignored.
+ * Watches frame times and suggests a lower tier after sustained low FPS. It steps down one tier
+ * at a time, never below 'low', and waits out a cooldown after any change.
+ *
+ * A low frame rate is not always the GPU: a browser's energy saver (30 fps) or a 48 Hz display caps it whatever the
+ * quality. So the tier and fps before the first step are remembered (the baseline), and if even 'low' is not about 10%
+ * faster, it goes back to that tier (the only time it steps up) and settles there until the fps falls clearly below the
+ * capped rate. It decides only at 'low' because vsync quantisation can hide a real gain between two tiers.
+ *
+ * A few frames at or above `maxDt` (tab hidden, a long stall) are ignored. More in a row are the real frame rate of a
+ * very slow machine (FixedLoop clamps dt to 0.25) and count as `maxDt` each.
  */
 export class AdaptiveQuality {
   constructor(tierName = 'high', {
@@ -163,48 +177,99 @@ export class AdaptiveQuality {
     this.maxDt = maxDt;
     this.frames = [];
     this.sum = 0;
+    this.longRun = 0;
     this.holdUntil = null;
+    /** `{ tier, fps }` from before the first step down, until it is known whether stepping down helped. */
+    this.baseline = null;
+    /** The capped frame rate it gave up against, or null. */
+    this.settledFps = null;
   }
 
-  /** Switch the tracked tier (user choice or applied step) and restart the measuring window. */
+  /**
+   * Switch the tracked tier and restart the measuring window. A different tier is the user's choice and forgets what was
+   * learned; the tier sample() just returned (the game applying it) keeps it.
+   */
   setTier(tierName) {
+    if (tierName !== this.tier) this.forget();
     this.tier = tierName;
     this.reset();
   }
 
-  /** Auto mode on/off; toggling restarts the measuring window. */
+  /** Auto mode on/off; toggling restarts measuring from scratch. */
   setEnabled(enabled) {
     this.enabled = enabled;
+    this.forget();
     this.reset();
+  }
+
+  forget() {
+    this.baseline = null;
+    this.settledFps = null;
   }
 
   reset() {
     this.frames.length = 0;
     this.sum = 0;
+    this.longRun = 0;
   }
 
-  /** Feed one frame. Returns the tier name to step down to, or null. */
+  /** Feed one frame. Returns the tier name to change to, or null. */
   sample(dtSeconds, nowSeconds) {
     if (!this.enabled) return null;
     if (this.holdUntil === null) this.holdUntil = nowSeconds + this.startupGrace;
     if (nowSeconds < this.holdUntil) return null;
-    if (!(dtSeconds > 0) || dtSeconds >= this.maxDt) return null;
+    if (!(dtSeconds > 0)) return null;
+    let dt = dtSeconds;
+    if (dt >= this.maxDt) {
+      if (++this.longRun < LONG_RUN) return null;
+      dt = this.maxDt;
+    } else {
+      this.longRun = 0;
+    }
 
-    this.frames.push(dtSeconds);
-    this.sum += dtSeconds;
+    this.frames.push(dt);
+    this.sum += dt;
     while (this.frames.length > 1 && this.sum - this.frames[0] >= this.windowSeconds) {
       this.sum -= this.frames.shift();
     }
     if (this.sum < this.windowSeconds) return null;
 
     const fps = this.frames.length / this.sum;
-    if (fps >= this.fpsThreshold) return null;
+    if (this.settledFps !== null) {
+      if (fps >= this.settledFps * REARM_BELOW) return null;
+      this.settledFps = null;
+    }
+    if (fps >= this.fpsThreshold) {
+      this.baseline = null; // the last step was enough: nothing to undo later
+      return null;
+    }
     const index = TIER_ORDER.indexOf(this.tier);
-    if (index <= 0) return null;
+    if (index > 0) {
+      // A window that has only just crossed the threshold is still part fast frames: take its newest third if slower.
+      this.baseline ??= { tier: this.tier, fps: Math.min(fps, this.recentFps(this.windowSeconds / 3)) };
+      return this.change(TIER_ORDER[index - 1], nowSeconds);
+    }
 
-    this.tier = TIER_ORDER[index - 1];
+    const base = this.baseline;
+    this.baseline = null;
+    // Clamped frames hide how slow a machine under 8 fps really is (and no browser caps a visible page that low).
+    if (!base || base.fps < 2 / this.maxDt || fps >= base.fps * MIN_GAIN) return null;
+    this.settledFps = base.fps;
+    return this.change(base.tier, nowSeconds);
+  }
+
+  /** Frame rate over the newest `seconds` of the window. */
+  recentFps(seconds) {
+    let sum = 0;
+    let count = 0;
+    while (count < this.frames.length && sum < seconds) sum += this.frames[this.frames.length - 1 - count++];
+    return count / sum;
+  }
+
+  change(tierName, nowSeconds) {
+    this.tier = tierName;
     this.reset();
     this.holdUntil = nowSeconds + this.cooldownSeconds;
-    return this.tier;
+    return tierName;
   }
 }

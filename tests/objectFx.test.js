@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { SPARK_RATE, sparkBudget } from '../src/render/LaserSparks.js';
 import { createDoorSweepMaterial, createEnergyMaterial, createEnergyMaterials, doorSweepAmount, energyShared } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
+import { Simulation } from '../src/core/Simulation.js';
+import { createObjectView } from '../src/render/ObjectViews.js';
+import { createGeometries } from '../src/render/Geometries.js';
+import { createMaterials } from '../src/render/Materials.js';
 
 describe('door sweep', () => {
   it('is invisible while the door rests and peaks mid-travel', () => {
@@ -39,6 +43,19 @@ describe('laser sparks', () => {
     const r = sparkBudget(0, 5);
     expect(r.count).toBeLessThanOrEqual(Math.ceil(0.1 * SPARK_RATE));
     expect(sparkBudget(0.5, -1).count).toBe(0);
+  });
+});
+
+describe('laser emitters', () => {
+  it('throws sparks from both ends in turn, even though most frames spawn at most one', () => {
+    const laser = new Simulation().rooms.flatMap((r) => r.lasers)[0];
+    const hits = [];
+    const particles = { burst: (at) => hits.push(at.dir) };
+    const view = createObjectView(laser, { mats: createMaterials(), geos: createGeometries(), particles });
+    for (let i = 0; i < 600; i++) view.emitSparks(1 / 60);
+    const left = hits.filter((d) => d === -1).length;
+    expect(hits.length).toBeGreaterThan(60);
+    expect(Math.abs(hits.length - 2 * left)).toBeLessThanOrEqual(1);
   });
 });
 

@@ -62,6 +62,7 @@ export class LightRig {
     this.red = new THREE.Color(1, 0.06, 0.08);
     this.centre = new THREE.Vector3();
     this.aim = new THREE.Vector3();
+    this.axis = new THREE.Vector3();
   }
 
   /**
@@ -154,8 +155,16 @@ export class LightRig {
       );
       light.target.position.copy(this.aim);
       light.target.updateMatrixWorld();
-      // Fit the shadow frustum to this room's ceiling height: floor depth plus a little slack.
-      light.shadow.camera.far = s.pos.y + 3;
+      // Fit the far plane to the room: the lamp is tilted, so the floor reaches well past its own height along the axis,
+      // and three leaves anything beyond the plane unshadowed. Deepest room corner plus a little slack.
+      const axis = this.axis.subVectors(this.aim, s.pos).normalize();
+      let depth = 0;
+      for (const x of [b.minX, b.maxX]) {
+        for (const y of [0, currentInfo.room.h ?? s.pos.y]) {
+          for (const z of [b.minZ, b.maxZ]) depth = Math.max(depth, (x - s.pos.x) * axis.x + (y - s.pos.y) * axis.y + (z - s.pos.z) * axis.z);
+        }
+      }
+      light.shadow.camera.far = depth + 3;
       light.shadow.camera.updateProjectionMatrix();
     });
   }

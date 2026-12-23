@@ -49,7 +49,7 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
 | High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
 | Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
-| Auto | Starts on Low for touch devices and High for everything else, then watches the frame rate and steps down one tier at a time (never back up) when it stays under 50 fps. Stepping down from Ultra switches the floor reflection off. |
+| Auto | Starts on Low for touch devices and High for everything else, then watches the frame rate and steps down one tier at a time when it stays under 50 fps. Stepping down from Ultra switches the floor reflection off. It goes back up only if even Low turns out less than about 10% faster than where it began (the frame rate is capped, for example by an energy saver or a 48 Hz display, not by the GPU), and then stays there. |
 
 Notes:
 

@@ -4,6 +4,8 @@ import { LightRig } from '../src/render/LightRig.js';
 import { TIERS } from '../src/render/Quality.js';
 
 const anchor = (x, z) => ({ pos: new THREE.Vector3(x, 4.3, z), color: new THREE.Color(0x2a6cff) });
+/** Depth of `point` in front of the light's shadow camera, along its axis. */
+const shadowDepth = (light, point) => -point.clone().applyMatrix4(light.shadow.camera.matrixWorldInverse).z;
 const roomInfo = () => ({
   room: { bounds: { minX: -10, maxX: 10, minZ: -8, maxZ: 8 } },
   lights: [anchor(-5, 3), anchor(5, -3), anchor(0.5, -2)],
@@ -25,7 +27,29 @@ describe('LightRig shadow pool', () => {
     expect(spot.light.position.x).toBeCloseTo(0.5);
     expect(spot.base).toBeGreaterThan(0);
     expect(rig.lights[2].base).toBeLessThan(rig.lights[0].base);
-    expect(spot.light.shadow.camera.far).toBeCloseTo(7.3);
+    // Deepest room corner along the tilted axis (-10, floor, 8) is 7.28 m away, plus 3 m of slack.
+    expect(spot.light.shadow.camera.far).toBeCloseTo(10.28, 2);
+  });
+
+  it('keeps the whole floor inside the shadow far plane of an off-centre, tilted lamp', () => {
+    const rig = new LightRig(new THREE.Scene(), TIERS.high);
+    const bounds = { minX: -9, maxX: 9, minZ: -11, maxZ: 11 };
+    rig.assign({ room: { bounds, h: 5 }, lights: [anchor(-6, 7)] }, null);
+    const { light } = rig.spots[0];
+    light.updateMatrixWorld();
+    light.shadow.updateMatrices(light);
+    const { far } = light.shadow.camera;
+    let deepest = 0;
+    for (const x of [bounds.minX, bounds.maxX]) {
+      for (const z of [bounds.minZ, bounds.maxZ]) {
+        const depth = shadowDepth(light, new THREE.Vector3(x, 0, z));
+        expect(depth).toBeLessThan(far);
+        deepest = Math.max(deepest, depth);
+      }
+    }
+    // The far floor really is beyond the old lamp-height-plus-slack plane, and the new one is not wildly loose.
+    expect(deepest).toBeGreaterThan(4.3 + 3);
+    expect(far).toBeLessThan(deepest + 3 + 5);
   });
 
   it('spreads a second spot to the farthest remaining anchor', () => {

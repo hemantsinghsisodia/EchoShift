@@ -129,7 +129,7 @@ ${REFL_TILT_DECL}`)
           // below 1; widen the highlight by that lost length so a groove thinner than a pixel stops glinting and crawling.
           // Full-length normals (close up, flat panel faces) add nothing.
           float tnLen = length(tN);
-          roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + LAB_NORMAL_AA * (1.0 - tnLen) / max(tnLen, 0.05)), 0.04, 1.0);
+          roughnessFactor = clamp(sqrt(roughnessFactor * roughnessFactor + LAB_NORMAL_AA * max(0.0, 1.0 - tnLen) / max(tnLen, 0.05)), 0.04, 1.0);
           normal = normalize(mat3(viewMatrix) * normalize(T * tN.x + B * tN.y + N * tN.z));
           #ifdef LAB_REFL_TILT
           {
@@ -191,7 +191,7 @@ ${REFL_TILT_DECL}`)
         totalEmissiveRadiance += textureGrad(uEmissive, tuv, tGx, tGy).rgb * step(0.82, hsh) * 1.2;`,
       );
   };
-  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex9' : 'flat3'}`;
+  mat.customProgramCacheKey = () => `panels-${sizeX}-${sizeY}-${seamDark}-${mat.userData.surfaceMaps ? 'tex10' : 'flat3'}`;
   return mat;
 }
 

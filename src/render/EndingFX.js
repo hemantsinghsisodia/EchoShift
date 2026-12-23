@@ -4,10 +4,13 @@ import { energyShared } from './EnergyMaterials.js';
 
 const FADE = 1.5;
 const DARK = 1.0;
+/** Seconds for full power to come back in the escape chamber. Short: a sprinting player hits the exit (and its white fade) ~0.4 s after entering. */
+const RELIEF = 0.6;
 
 /**
  * Ending sequence visuals: the lab powers down (lights, neon, light cones fade), a beat of
- * darkness, then pulsing red emergency lighting with red fog and a sustained rumble.
+ * darkness, then pulsing red emergency lighting with red fog and a sustained rumble. Once the player is
+ * in the escape chamber, full power eases back in (white lamps, normal fog, no rumble).
  */
 export class EndingFX {
   constructor({ lightRig, mats, scene, shake, coneMats }) {
@@ -19,6 +22,8 @@ export class EndingFX {
     this.coneBase = this.coneMats.map((m) => m.uniforms.uIntensity.value);
     this.active = false;
     this.t = 0;
+    /** 0..1: how far full power has come back around a player who reached the escape chamber. */
+    this.relief = 0;
     this.fogBase = new THREE.Color(FOG_COLOR);
     this.fogRed = new THREE.Color(0x1c0306);
     this.neonRed = new THREE.Color(1.6, 0.08, 0.12);
@@ -28,12 +33,14 @@ export class EndingFX {
   start() {
     this.active = true;
     this.t = 0;
+    this.relief = 0;
     this.phase = 'powerdown';
   }
 
   reset() {
     this.active = false;
     this.t = 0;
+    this.relief = 0;
     this.phase = 'idle';
     this.apply(1, 0, 0);
   }
@@ -60,22 +67,30 @@ export class EndingFX {
     this.shake.sustained = emergency * 0.22;
   }
 
-  /** elapsed: seconds of simulation time since the ending began (keeps FX in step with the sim). */
-  update(dt, time, elapsed = null) {
+  /**
+   * elapsed: seconds of simulation time since the ending began (keeps FX in step with the sim).
+   * inChamber: the current room is the escape chamber, so ease from the phase's lighting back to full power.
+   */
+  update(dt, time, elapsed = null, inChamber = false) {
     if (!this.active) return;
     this.t = elapsed ?? this.t + dt;
     const t = this.t;
+    let power;
+    let emergency = 0;
     if (t < FADE) {
       const k = t / FADE;
       const flick = k > 0.3 ? (Math.sin(time * 60) > 0.3 ? 1 : 0.4) : 1;
-      this.apply((1 - k) * flick, 0, time);
+      power = (1 - k) * flick;
     } else if (t < FADE + DARK) {
       this.phase = 'dark';
-      this.apply(0.02, 0, time);
+      power = 0.02;
     } else {
       this.phase = 'emergency';
-      const e = Math.min(1, (t - FADE - DARK) / 0.6);
-      this.apply(0.25, e, time);
+      power = 0.25;
+      emergency = Math.min(1, (t - FADE - DARK) / 0.6);
     }
+    if (inChamber) this.relief = Math.min(1, this.relief + dt / RELIEF);
+    const back = THREE.MathUtils.smoothstep(this.relief, 0, 1);
+    this.apply(THREE.MathUtils.lerp(power, 1, back), emergency * (1 - back), time);
   }
 }

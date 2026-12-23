@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BlendFunction, Effect, EffectAttribute, LookupTexture } from 'postprocessing';
+import { BlendFunction, Effect, EffectAttribute, LookupTexture, LUT3DEffect } from 'postprocessing';
 
 /**
  * Custom screen effects and procedural textures for PostFX. Everything here is generated in
@@ -238,8 +238,6 @@ export function createDirtTexture(width = 1024, height = 512) {
   return texture;
 }
 
-const srgbEncode = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
-const srgbDecode = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smoothstep = (a, b, x) => {
   const t = clamp01((x - a) / (b - a));
@@ -266,8 +264,8 @@ export function gradeColor(r, g, b) {
 }
 
 /**
- * Procedural 3D LUT for LUT3DEffect. The effect feeds linear colour straight into the lookup,
- * so each node is converted linear -> sRGB -> graded -> linear to keep the dark end perceptual.
+ * Procedural 3D LUT for `createGradeEffect`. Nodes are display (sRGB) values both in and out, so they are spread evenly
+ * over what the eye sees. A linear-input LUT of this size has its second node at sRGB 50/255 and washes out the shadows.
  */
 export function createGradeLut(size = 32) {
   const lut = LookupTexture.createNeutral(size);
@@ -278,10 +276,10 @@ export function createGradeLut(size = 32) {
     for (let g = 0; g < size; g++) {
       for (let b = 0; b < size; b++) {
         const i = (r + g * size + b * sizeSq) * 4;
-        const graded = gradeColor(srgbEncode(r * s), srgbEncode(g * s), srgbEncode(b * s));
-        data[i] = srgbDecode(graded[0]);
-        data[i + 1] = srgbDecode(graded[1]);
-        data[i + 2] = srgbDecode(graded[2]);
+        const graded = gradeColor(r * s, g * s, b * s);
+        data[i] = graded[0];
+        data[i + 1] = graded[1];
+        data[i + 2] = graded[2];
       }
     }
   }
@@ -293,4 +291,12 @@ export function createGradeLut(size = 32) {
   out.needsUpdate = true;
   out.name = 'GradeLUT';
   return out;
+}
+
+/**
+ * The grade pass for `createGradeLut`. The sRGB input space is the library default, spelled out because the LUT depends
+ * on it: the EffectPass encodes the linear colour before the lookup and decodes the result for the effects after it.
+ */
+export function createGradeEffect(lut) {
+  return new LUT3DEffect(lut, { inputColorSpace: THREE.SRGBColorSpace });
 }

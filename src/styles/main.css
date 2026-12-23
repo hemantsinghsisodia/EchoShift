@@ -168,6 +168,11 @@ html, body {
   padding: 34px 42px;
   max-width: 980px;
   width: calc(100% - 48px);
+  /* Short screens (phones): the page itself cannot scroll, so the dialog does, or BACK is out of reach. Sideways
+     overflow stays hidden: the clip-path cuts it anyway. touch-action lifts body.touch's `none` for the drag. */
+  max-height: 92vh;
+  overflow: hidden auto;
+  touch-action: pan-y;
   animation: dialogIn 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 

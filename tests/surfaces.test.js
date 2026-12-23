@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { BloomEffect } from 'postprocessing';
+import { BloomEffect, SMAAEffect, SMAAPreset } from 'postprocessing';
 import { createMaterials, glassMaterial, litMaterial } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
-import { BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
+import { BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance, useSrgbEdgeDetection } from '../src/render/PostFX.js';
 import { NeonToneMapEffect } from '../src/render/PostEffects.js';
 import { createLightCone } from '../src/render/LightCones.js';
 import { NO_REFLECTION_LAYER } from '../src/render/FloorReflector.js';
@@ -106,6 +106,34 @@ describe('half-resolution bloom luminance', () => {
     expect(mat.uniforms.uTexel.value).toBeInstanceOf(THREE.Vector2);
     expect(bloom.luminancePass.resolution.scale).toBe(0.5);
     expect(bloom.luminancePass.halfRes).toBe(true);
+  });
+});
+
+describe('SMAA edge detection', () => {
+  it('compares display (sRGB) values, so dark edges in the linear buffer are not missed', () => {
+    const smaa = new SMAAEffect({ preset: SMAAPreset.ULTRA });
+    const material = smaa.edgeDetectionMaterial;
+    const reads = (src) => src.match(/texture2D\(inputBuffer,vUv\d?\)/g) ?? [];
+    const before = reads(material.fragmentShader).length;
+    expect(before).toBeGreaterThanOrEqual(7);
+    const blend = smaa.getFragmentShader();
+    expect(useSrgbEdgeDetection(smaa)).toBe(true);
+    const src = material.fragmentShader;
+    // No raw sample is left: the only read of the input is the one inside the encoding helper.
+    expect(reads(src)).toHaveLength(0);
+    expect(src.match(/texture2D\(inputBuffer/g)).toHaveLength(1);
+    expect(src.match(/edgeSample\(vUv\d?\)/g)).toHaveLength(before);
+    expect(src.indexOf('vec3 edgeSample(vec2 uv)')).toBeGreaterThan(src.indexOf('uniform sampler2D inputBuffer;'));
+    expect(src.indexOf('vec3 edgeSample(vec2 uv)')).toBeLessThan(src.indexOf('void main()'));
+    // Blending is untouched.
+    expect(smaa.getFragmentShader()).toBe(blend);
+  });
+
+  it('reports false and leaves the shader alone when the library shader no longer matches', () => {
+    const smaa = new SMAAEffect();
+    smaa.edgeDetectionMaterial.fragmentShader = 'void main(){}';
+    expect(useSrgbEdgeDetection(smaa)).toBe(false);
+    expect(smaa.edgeDetectionMaterial.fragmentShader).toBe('void main(){}');
   });
 });
 

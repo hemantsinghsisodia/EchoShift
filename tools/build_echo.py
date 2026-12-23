@@ -356,6 +356,45 @@ class Body:
                 self.mesh.tri(ring[i], ring[(i + 1) % n], tip)
         self.skin.append((first, len(self.mesh.tris)))
 
+    def dome(self, surf, edge, tip, rings, height, weight, kind=ARMOUR, chamfer=0.008, base=-0.009):
+        """
+        A shell closed at `tip` (distance along `surf`) and open at `edge`, one (u, v) for each column round it. It
+        passes through the full `rings`, then three more part of the way to the edge, and ends in a chamfer and a wall
+        down to `base`.
+        """
+        mesh = self.mesh
+
+        def vert(u, v, h, n=None):
+            normal = surf.normal(u, v)
+            point = surf.point(u, v)
+            return mesh.v(point + normal * h, normal if n is None else n, kind, weight(point))
+
+        first = len(mesh.tris)
+        last = rings[-1]
+        inner = [(u, v - chamfer) for u, v in edge]
+        rows = [[vert(u, r, height) for u, _ in edge] for r in rings]
+        rows += [[vert(u, last + (v - last) * f, height) for u, v in inner] for f in (1 / 3, 2 / 3, 1.0)]
+        centre = surf.section(tip)[0]
+        outward = (centre - surf.section(rings[0])[0]).normalized()
+        point = centre + outward * height
+        apex = mesh.v(point, outward, kind, weight(centre))
+        lip, wall = [], []
+        for u, v in edge:
+            n = surf.normal(u, v)
+            out = surf.point(u, v) - surf.point(u, v - chamfer)
+            out = (out - n * out.dot(n)).normalized()
+            lip.append(vert(u, v, height - chamfer * 0.8, n + out * 1.1))
+            wall.append(vert(u, v, base, out + n * 0.1))
+        rows += [lip, wall]
+        count = len(edge)
+        for i in range(count):
+            mesh.tri(apex, rows[0][i], rows[0][(i + 1) % count])
+        for upper, lower in zip(rows, rows[1:]):
+            for i in range(count):
+                j = (i + 1) % count
+                mesh.quad(upper[i], upper[j], lower[j], lower[i])
+        self.skin.append((first, len(mesh.tris)))
+
     def is_covered(self, surf, u, v, weight):
         """Is this point well inside a plate that moves exactly as it does?"""
         point = surf.point(u, v)
@@ -654,16 +693,20 @@ PAD = Table([
     (-0.046, 0.004, 0.072, 0.076), (-0.008, 0.003, 0.074, 0.079), (0.036, 0.003, 0.070, 0.076),
     (0.080, 0.003, 0.061, 0.067), (0.115, 0.002, 0.052, 0.059)])
 
+# The shoulder pad's free edge: (degrees round the arm from its upper side, distance along), all the way round.
+PAD_EDGE = [(-90, -0.060), (-58, -0.050), (-34, -0.038), (-12, -0.018), (8, 0.022), (30, 0.061), (58, 0.081),
+            (90, 0.086), (122, 0.081), (150, 0.061), (172, 0.022), (192, -0.018), (214, -0.038), (238, -0.050)]
+
 # Along the foot: z, half width, underside, top.
 BOOT = Table([
-    (-0.088, 0.022, 0.034, 0.090), (-0.077, 0.042, 0.022, 0.118), (-0.053, 0.050, 0.022, 0.138),
-    (-0.020, 0.052, 0.022, 0.148), (0.024, 0.051, 0.022, 0.130), (0.062, 0.053, 0.022, 0.108),
-    (0.104, 0.055, 0.025, 0.094), (0.140, 0.053, 0.029, 0.088), (0.162, 0.048, 0.033, 0.083),
-    (0.174, 0.040, 0.037, 0.076), (0.181, 0.025, 0.043, 0.065)])
+    (-0.088, 0.022, 0.028, 0.090), (-0.077, 0.042, 0.014, 0.118), (-0.053, 0.050, 0.012, 0.138),
+    (-0.020, 0.052, 0.012, 0.148), (0.024, 0.051, 0.012, 0.130), (0.062, 0.053, 0.012, 0.108),
+    (0.104, 0.055, 0.015, 0.094), (0.140, 0.053, 0.021, 0.088), (0.162, 0.048, 0.027, 0.083),
+    (0.174, 0.040, 0.033, 0.076), (0.181, 0.025, 0.042, 0.065)])
 
 # The ankle cuff: height, half width, front, back.
-CUFF = Table([(0.070, 0.045, 0.050, 0.051), (0.115, 0.040, 0.044, 0.046), (0.155, 0.034, 0.037, 0.040),
-              (0.180, 0.031, 0.034, 0.037)])
+CUFF = Table([(0.070, 0.045, 0.050, 0.051), (0.112, 0.036, 0.038, 0.038), (0.145, 0.031, 0.033, 0.033),
+              (0.180, 0.028, 0.030, 0.031)])
 
 # The glove's palm, from the wrist: half thickness, half width, drop of the middle.
 HAND = Table([
@@ -769,7 +812,7 @@ class Figure:
             w, low, high = BOOT(z)
             centre = V(self.rig.bind[f'Foot.{side}'].x, (low + high) / 2, z)
             half = (high - low) / 2
-            return centre, V(sign, 0, 0), V(0, 1, 0), w, half, half, 2.7
+            return centre, V(sign, 0, 0), V(0, 1, 0), w, half, half, 3.2
 
         return section
 
@@ -995,22 +1038,9 @@ class Figure:
             arm, pad = self.arms[side], self.pads[side]
             w = self.arm_weights(side)
             upper, fore = self.only(f'UpperArm.{side}'), self.only(f'LowerArm.{side}')
-            # Shoulder pad: a dome that wraps over the top of the shoulder and comes down front, outside and back.
-            body.plate(pad, [(-88.5, -0.066), (-45, -0.088), (0, -0.099), (45, -0.103), (90, -0.104), (135, -0.103),
-                             (180, -0.099), (225, -0.088), (268, -0.066), (238, -0.052), (214, -0.040), (192, -0.020),
-                             (172, 0.020), (150, 0.060), (122, 0.080), (90, 0.086), (58, 0.080), (30, 0.060),
-                             (8, 0.020), (-12, -0.020), (-34, -0.040), (-58, -0.052)],
-                       0.003, upper, base=-0.009, chamfer=0.008, step=0.040, round_=1.4, lip=True, cover=False)
-            # A cap inside the neck end of the dome: without it the pad's open underside reads as a ring round a hole.
-            us = [i * 60 for i in range(6)]
-            low, high = ([body.mesh.v(pad.at(u, t, -0.004), pad.normal(u, t), ARMOUR, {f'UpperArm.{side}': 1.0})
-                          for u in us] for t in (-0.064, -0.092))
-            end = self.arm_axis(side, -0.104)
-            tip = body.mesh.v(end, (end - self.arm_axis(side, 0)).normalized(), ARMOUR, {f'UpperArm.{side}': 1.0})
-            for i in range(6):
-                j = (i + 1) % 6
-                body.mesh.quad(low[i], low[j], high[j], high[i])
-                body.mesh.tri(high[i], high[j], tip)
+            # Shoulder pad: one dome, closed at the neck end. That end swings into view when the arm moves, so it has
+            # no rim and no hole; only the free lower edge, down the front, outside and back, has a lip.
+            body.dome(pad, PAD_EDGE, -0.108, (-0.098, -0.087, -0.072), 0.003, upper)
             body.line(pad, [(38, -0.082), (34, -0.038), (50, 0.012), (48, 0.068)], 0.003, upper, 0.17)
             body.line(pad, [(142, -0.082), (146, -0.038), (130, 0.012), (132, 0.068)], 0.003, upper, 0.3)
             body.bolt(pad, 4, -0.062, 0.003, upper)
@@ -1070,8 +1100,8 @@ class Figure:
                        round_=1.5, cover=False)
             body.plate(leg, [(-17, 0.523), (17, 0.523), (33, 0.483), (19, 0.442), (-19, 0.442), (-33, 0.483)], 0.022,
                        cap, base=0.010, chamfer=0.009, step=0.07, cover=False)
-            body.bolt(leg, 52, 0.483, 0.012, cap, r=0.0075)
-            body.bolt(leg, -52, 0.483, 0.012, cap, r=0.0075)
+            body.bolt(leg, 43, 0.483, 0.012, cap, r=0.0070)
+            body.bolt(leg, -43, 0.483, 0.012, cap, r=0.0070)
             # Shin guard, wrapping the calf all round but for a slot inside at the back and a notch behind the knee,
             # with a raised panel on the outer side.
             body.plate(leg, [(-92, 0.408), (-46, 0.424), (-22, 0.402), (22, 0.402), (46, 0.424), (96, 0.414),
@@ -1104,14 +1134,14 @@ class Figure:
             zs = [-0.088, -0.077, -0.053, -0.020, 0.024, 0.062, 0.104, 0.140, 0.162, 0.174, 0.181]
             body.loft(boot, us, zs, weight, close=(True, True), dome=0.004)
             # The sole: the upper's footprint, a little proud of it, the toe lifted off the floor.
-            half = [(-0.092, 0.022), (-0.080, 0.045), (-0.050, 0.054), (0.010, 0.055), (0.066, 0.057),
-                    (0.112, 0.058), (0.152, 0.052), (0.175, 0.038), (0.185, 0.016)]
+            half = [(-0.091, 0.022), (-0.079, 0.043), (-0.050, 0.052), (0.010, 0.053), (0.066, 0.055),
+                    (0.112, 0.056), (0.152, 0.050), (0.175, 0.037), (0.184, 0.016)]
             outline = [(w, z) for z, w in half] + [(-w, z) for z, w in reversed(half)]
             flat = outline if area(outline) > 0 else outline[::-1]
             inner = inset(flat, 0.005)
             lift = lambda z: 0.012 * smooth(0.10, 0.185, z)
             rings = []
-            for loop, y, tilt in ((inner, 0.000, -1.0), (flat, 0.007, -0.1), (flat, 0.025, 0.2), (inner, 0.030, 1.0)):
+            for loop, y, tilt in ((inner, 0.000, -1.0), (flat, 0.006, -0.1), (flat, 0.020, 0.2), (inner, 0.025, 1.0)):
                 ring = []
                 for i, p in enumerate(loop):
                     a, b = flat[i - 1], flat[(i + 1) % len(flat)]
@@ -1123,7 +1153,7 @@ class Figure:
                     j = (i + 1) % len(flat)
                     body.mesh.quad(a[i], a[j], b[j], b[i])
             count = len(inner)
-            for y, up, ring in ((0.000, -1, rings[0]), (0.030, 1, rings[-1])):
+            for y, up, ring in ((0.000, -1, rings[0]), (0.025, 1, rings[-1])):
                 # A ladder across the foot: the outline runs down one side and back up the other.
                 ids = [body.mesh.v(V(x + p[0], y + lift(p[1]), p[1]), V(0, up, 0), SUIT, foot) for p in inner]
                 for i in range(len(half) - 1):
@@ -1136,7 +1166,7 @@ class Figure:
 
             cuff = Surface(cuff_section)
             ankle = self.leg_weights(side)
-            body.loft(cuff, [i * 360 / 10 - 180 for i in range(10)], [0.07, 0.115, 0.155, 0.180], ankle)
+            body.loft(cuff, [i * 360 / 10 - 180 for i in range(10)], [0.07, 0.112, 0.145, 0.180], ankle)
             # The pale trim: from high at the back of the ankle down and forward along the outer side.
             body.line(boot, [(44, -0.068), (66, -0.046), (96, -0.014), (110, 0.022), (114, 0.090), (116, 0.146)], 0.001,
                       weight, 0, width=0.011, ridge=0.0035, kind=ARMOUR, step=0.034)

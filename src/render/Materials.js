@@ -90,6 +90,22 @@ const FLUSH_LIGHT = `#include <lights_fragment_end>
         reflectedLight.directDiffuse *= 0.06;
         reflectedLight.directSpecular *= 0.06;`;
 
+/**
+ * The brightest a lit panel may get. A lamp's light anchor hangs close enough to some walls to lift a patch of plain
+ * white past the bloom threshold, which showed as a soft pink orb on the wall. Above the knee the light is rolled off
+ * toward this ceiling; the tone curve flattens that range so much that only the false glow disappears.
+ */
+export const PANEL_PEAK = 1.65;
+const PANEL_KNEE = 1.4;
+const PANEL_ROLL_OFF = `#include <opaque_fragment>
+        {
+          float labPeak = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+          if (labPeak > ${PANEL_KNEE.toFixed(2)}) {
+            float labOver = labPeak - ${PANEL_KNEE.toFixed(2)};
+            gl_FragColor.rgb *= (${PANEL_KNEE.toFixed(2)} + labOver / (1.0 + labOver / ${(PANEL_PEAK - PANEL_KNEE).toFixed(2)})) / labPeak;
+          }
+        }`;
+
 export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false, flush = false } = {}) {
   const seam = seamDark.toFixed(3);
   mat.onBeforeCompile = (shader) => {
@@ -99,6 +115,7 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false, f
     const trimColor = trim ? TRIM_COLOR : '';
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
     if (flush) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', FLUSH_LIGHT);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', PANEL_ROLL_OFF);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', PANEL_VARYINGS)
@@ -241,7 +258,7 @@ ${trimDecl}`)
       );
   };
   mat.customProgramCacheKey = () =>
-    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${flush ? 'flush-' : ''}${mat.userData.surfaceMaps ? 'tex11' : 'flat4'}`;
+    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${flush ? 'flush-' : ''}${mat.userData.surfaceMaps ? 'tex12' : 'flat5'}`;
   return mat;
 }
 

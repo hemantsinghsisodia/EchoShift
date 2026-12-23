@@ -4,7 +4,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { KINDS } from '../src/render/LabSurfaces.js';
 import { ceilingPanels } from '../src/render/CeilingPanels.js';
-import { createMaterials, stateMaterial, useSurfaceMaps } from '../src/render/Materials.js';
+import { createMaterials, stateMaterial, useSurfaceMaps, PANEL_PEAK } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
 import { buildLab } from '../src/puzzle/LabLayout.js';
 import { ROOM_CONFIGS } from '../src/rooms/index.js';
@@ -16,7 +16,7 @@ import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/rende
 import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
 import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
-import { SmoothSSAOEffect } from '../src/render/PostFX.js';
+import { SmoothSSAOEffect, BLOOM_THRESHOLD } from '../src/render/PostFX.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -106,6 +106,18 @@ describe('bright materials', () => {
     const mats = createMaterials(TIERS.low);
     expect(mats.wall.customProgramCacheKey()).not.toBe(mats.floor.customProgramCacheKey());
     expect(mats.wall.customProgramCacheKey()).toContain('trim');
+  });
+
+  it('keeps lit panels under the bloom threshold, so white walls never glow', () => {
+    for (const maps of [false, true]) {
+      const mats = createMaterials(TIERS.high);
+      for (const key of ['wall', 'floor', 'ceiling']) {
+        const fragment = fragmentOf(mats[key], maps);
+        // After the colour is written out, so that a floor reflection added before it is covered too.
+        expect(fragment.indexOf('labPeak'), key).toBeGreaterThan(fragment.indexOf('#include <opaque_fragment>'));
+      }
+    }
+    expect(PANEL_PEAK).toBeLessThan(BLOOM_THRESHOLD);
   });
 });
 

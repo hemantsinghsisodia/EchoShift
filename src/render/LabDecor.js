@@ -2,18 +2,22 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ceilingPanels } from './CeilingPanels.js';
 import { createPropKit, createKitMaterial } from './PropKit.js';
+import { RAIL } from './Materials.js';
 import { COLORS, DOOR_WIDTH } from '../core/config.js';
 
-/** Placement data for the decoration kit. Geometry lives in lab_kit.glb; planning never loads it. */
+/**
+ * Placement data for the decoration kit. Geometry lives in lab_kit.glb; planning never loads it. `bottom` and `top`
+ * are how far above a wall prop's own height its mesh begins and ends.
+ */
 export const KIT_CATALOG = {
-  decor_pipe: { slot: 'wall', depth: 0.16, width: 1.4, top: 0.66, role: 'root' },
-  decor_elbow: { slot: 'wall', depth: 0.28, width: 0.7, top: 0.5, role: 'root' },
-  decor_cable: { slot: 'wall', depth: 0.1, width: 1.0, top: 0.64, role: 'root' },
-  decor_rack: { slot: 'wall', depth: 0.24, width: 0.7, top: 1.88, role: 'root' },
-  decor_console: { slot: 'wall', depth: 0.16, width: 1.1, top: 1.13, role: 'root' },
-  decor_vent: { slot: 'wall', depth: 0.08, width: 0.85, top: 0.94, role: 'root' },
-  decor_conduit: { slot: 'wall', depth: 0.12, width: 1.2, top: 0.63, role: 'root' },
-  decor_placard: { slot: 'wall', depth: 0.03, width: 0.45, top: 0.83, role: 'root' },
+  decor_pipe: { slot: 'wall', depth: 0.16, width: 1.4, bottom: 0.37, top: 0.66, role: 'root' },
+  decor_elbow: { slot: 'wall', depth: 0.28, width: 0.7, bottom: 0.31, top: 0.5, role: 'root' },
+  decor_cable: { slot: 'wall', depth: 0.1, width: 1.0, bottom: 0.31, top: 0.64, role: 'root' },
+  decor_rack: { slot: 'wall', depth: 0.24, width: 0.7, bottom: 0, top: 1.88, role: 'root' },
+  decor_console: { slot: 'wall', depth: 0.16, width: 1.1, bottom: 0.35, top: 1.13, role: 'root' },
+  decor_vent: { slot: 'wall', depth: 0.08, width: 0.85, bottom: 0.165, top: 0.94, role: 'root' },
+  decor_conduit: { slot: 'wall', depth: 0.12, width: 1.2, bottom: 0.34, top: 0.63, role: 'root' },
+  decor_placard: { slot: 'wall', depth: 0.03, width: 0.45, bottom: 0.55, top: 0.83, role: 'root' },
   decor_crate: { slot: 'floor', depth: 0.55, width: 0.7, top: 0.46, role: 'root' },
   decor_canister: { slot: 'floor', depth: 0.36, width: 0.36, top: 0.9, role: 'root' },
   decor_pillar: { slot: 'floor', depth: 0.24, width: 0.28, top: 2.07, role: 'root' },
@@ -197,9 +201,12 @@ export function planDecor(cfg, catalog, rng, { density = 1 } = {}) {
     if (!blocked(p, spec)) out.push(p);
   }
 
+  /** A height that would put a prop across the rail is raised until the prop stands just above it. */
+  const clearOfRail = (y, spec) => (y + spec.bottom < RAIL.hi && y + spec.top > RAIL.lo ? RAIL.hi + 0.02 - spec.bottom : y);
+
   function wallY(spec) {
     if (spec.top >= 1.5) return 0;
-    const choices = [0.25, 1.1, 1.75].filter((y) => y + spec.top <= h - 0.15);
+    const choices = [0.25, 1.1, 1.75].map((y) => clearOfRail(y, spec)).filter((y) => y + spec.top <= h - 0.15);
     if (!choices.length) return 0;
     return choices[Math.floor(rng() * choices.length)];
   }

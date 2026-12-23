@@ -40,6 +40,9 @@ GROOVE_DEPTH = 0.9
 # equal to their mirror on the opposite edge (two, so the 512 maps match too), easing out by EDGE_BLEND.
 EDGE_MATCH = 2
 EDGE_BLEND = 6
+# The wall panels are 1.25 m in the game, so their four bolts come round often: they are kept this strong (colour
+# contrast and depth), enough to read close up without dotting a whole wall.
+BOLT_STRENGTH = 0.4
 
 
 def luminance(rgb):
@@ -181,20 +184,30 @@ def find_bolts(albedo):
     return bolts
 
 
-def relief(kind, albedo):
+def fade_bolts(albedo, bolts):
+    """The bolts blended toward the panel colour, down to BOLT_STRENGTH of their contrast."""
+    panel = np.median(albedo.reshape(-1, 3), axis=0)
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float64)
+    for bx, by, radius in bolts:
+        weight = ((1 - smoothstep(radius + 2, radius + 8, np.hypot(xx - bx, yy - by))) * (1 - BOLT_STRENGTH))[..., None]
+        albedo = albedo * (1 - weight) + panel * weight
+    return albedo
+
+
+def relief(kind, albedo, bolts=()):
     """Height (texels, 0 = panel face), how deep in a seam or bolt each texel is, and the scratch mask."""
     dx, dy = edge_distance()
     groove = np.maximum(1 - smoothstep(GROOVE_FLOOR, GROOVE_EDGE, dx), 1 - smoothstep(GROOVE_FLOOR, GROOVE_EDGE, dy))
     height = -GROOVE_DEPTH * groove
     recess = groove.copy()
-    if kind == 'wall':
+    if bolts:
         yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float64)
-        for bx, by, radius in find_bolts(albedo):
+        for bx, by, radius in bolts:
             r = np.hypot(xx - bx, yy - by)
             sink = 1 - smoothstep(radius - 2.5, radius + 1.5, r)
             socket = 1 - smoothstep(radius * 0.35 - 1.5, radius * 0.35 + 1.5, r)
-            height -= 0.9 * sink + 0.9 * socket
-            recess = np.maximum(recess, 0.5 * sink + 0.5 * socket)
+            height -= BOLT_STRENGTH * (0.9 * sink + 0.9 * socket)
+            recess = np.maximum(recess, BOLT_STRENGTH * (0.5 * sink + 0.5 * socket))
     lum = luminance(albedo)
     scratch = np.clip((wrapped_blur(lum, 4) - lum - 8) / 20, 0, 1) * (1 - np.clip(recess * 3, 0, 1))
     return height, recess, scratch
@@ -234,7 +247,11 @@ def check_tiling(path):
 
 def bake(kind):
     albedo = albedo_map(kind)
-    height, recess, scratch = relief(kind, albedo)
+    # Found on the full-strength bolts: faded ones are too faint to pick out.
+    bolts = find_bolts(albedo) if kind == 'wall' else []
+    if bolts:
+        albedo = fade_bolts(albedo, bolts)
+    height, recess, scratch = relief(kind, albedo, bolts)
     normal = normal_map(height)
     occlusion = 1 - 0.45 * recess
     roughness = np.clip(0.88 + 0.12 * np.maximum(recess, scratch), 0.85, 1.0)

@@ -966,8 +966,8 @@ def trim_roundel(g):
 
 @part('trim_stud', ground='wall')
 def trim_stud(g):
-    box(g, 'brass', -0.04, 0.04, -0.04, 0.04, 0, 0.018, bevel=0.01, skip={'-z'})
-    bolt(g, (0, 0, 0.018), 'z', r=0.022, h=0.012, sides=8)
+    box(g, 'brass', -0.055, 0.055, -0.055, 0.055, 0, 0.022, bevel=0.012, skip={'-z'})
+    bolt(g, (0, 0, 0.022), 'z', r=0.03, h=0.012, sides=8)
 
 
 @part('trim_bracket', ground='wall')

@@ -13,6 +13,7 @@ import { applyFloorReflection } from './FloorReflector.js';
 import { setLabRooms } from './LabMap.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
+import { buildTrim } from './RoomTrim.js';
 import { createKitMaterial, createPropKit } from './PropKit.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
@@ -106,6 +107,7 @@ export class SceneView {
     });
     this.echoViews = new Map();
     this.decor = null;
+    this.trim = null;
     this.bobPhase = 0;
     this.bobAmount = 0;
     this.landDip = 0;
@@ -228,6 +230,7 @@ export class SceneView {
     if (this.kit || !kit) return;
     this.kit = kit;
     const kitMaterial = createKitMaterial();
+    this.kitMaterial = kitMaterial;
     // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
     this.renderer.labEnv.bind([kitMaterial]);
     const ctx = { ...this.viewCtx, kit, kitMaterial };
@@ -338,10 +341,15 @@ export class SceneView {
     for (const [mat, set] of bind) useSurfaceMaps(mat, set);
   }
 
-  /** The kit file has loaded: the puzzle objects take their models from it, and the rooms get their dressing. */
+  /** The kit file has loaded: the puzzle objects take their models from it, and the rooms get their dressing and trim. */
   setDecor(gltf, quality) {
     if (!gltf) return;
     this.setKit(createPropKit(gltf));
+    if (this.kit && !this.trim) {
+      // The lowest tier keeps the roundels and brackets, which read across a room, and drops the small studs.
+      this.trim = buildTrim(this.kit, this.kitMaterial, this.sim.rooms, { studs: quality !== 'low' });
+      if (this.trim) this.scene.add(this.trim);
+    }
     if (this.decor) return;
     const decor = buildDecor(gltf, this.sim.rooms, quality);
     if (!decor) return;

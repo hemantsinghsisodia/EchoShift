@@ -82,6 +82,11 @@ vec4 labMapAt(vec2 xz) {
   return texture2D(uLabMap, (xz - uLabXform.xy) * uLabXform.zw);
 }`;
 
+/** One wall panel (m): half the height of the mid rail's centre line, so a seam runs under the rail. */
+export const WALL_PANEL = 1.25;
+/** The mid-height rail drawn on the walls (m). Brass trim sits on it, and wall props stay clear of it. */
+export const RAIL = { lo: 2.46, hi: 2.54 };
+
 /**
  * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a charcoal
  * skirting, a brushed-grey rail at mid height, a lower wall a shade darker than the upper and a soft darkening toward
@@ -106,10 +111,10 @@ const TRIM_COLOR = {
           float labFy = max(fwidth(vWPos.y), 1e-4);
           if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
             labSkirt = labBand(vWPos.y, -1.0, 0.14, labFy);
-            labRail = labBand(vWPos.y, 2.46, 2.54, labFy);
+            labRail = labBand(vWPos.y, ${RAIL.lo}, ${RAIL.hi}, labFy);
             diffuseColor.rgb *= mix(0.79, 1.0, smoothstep(2.44, 2.56, vWPos.y)) * mix(0.7, 1.0, smoothstep(0.0, 0.8, vWPos.y));
             diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
-            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x8d929b)}, labRail);
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x535456)}, labRail);
             // The cornice where the wall meets the ceiling, with the shade gathered under it. Rooms differ in height,
             // so it hangs from the top of the wall itself (walls lower than a corridor have none).
             if (vLabTop > 3.4) {
@@ -225,7 +230,7 @@ const PANEL_ROLL_OFF = `#include <opaque_fragment>
  * map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it; `direct`
  * the share of the point lights' light it takes.
  */
-export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, trim = null, lab = null, contact = null, direct = null } = {}) {
+export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, vary = 0.03, trim = null, lab = null, contact = null, direct = null } = {}) {
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
     // Appended to the colour chunk, the common chunk and just before the material is assembled.
@@ -254,7 +259,7 @@ ${decl}`)
         vec2 cell = floor(puv / uPanel);
         float hsh = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
         float seam = max(labSeamAxis(puv.x, uPanel.x, ${seamWidth.toFixed(4)}), labSeamAxis(puv.y, uPanel.y, ${seamWidth.toFixed(4)}));
-        diffuseColor.rgb *= 0.985 + 0.03 * hsh;${paint}`,
+        diffuseColor.rgb *= ${(1 - vary / 2).toFixed(3)} + ${vary.toFixed(3)} * hsh;${paint}`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -350,7 +355,7 @@ ${decl}`)
         // border would otherwise give huge derivatives and a 1px line of the coarsest mip along every seam.
         vec2 tGx = dFdx(puv / uPanel) * tFlip;
         vec2 tGy = dFdy(puv / uPanel) * tFlip;
-        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * (0.985 + 0.03 * hsh);${paint}`,
+        diffuseColor.rgb *= textureGrad(uAlbedo, tuv, tGx, tGy).rgb * (${(1 - vary / 2).toFixed(3)} + ${vary.toFixed(3)} * hsh);${paint}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -369,7 +374,7 @@ ${decl}`)
       );
   };
   mat.customProgramCacheKey = () =>
-    `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
+    `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
     `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex13' : 'flat6'}`;
   return mat;
 }
@@ -386,7 +391,7 @@ const SURFACES = {
   floor: { flat: 0xa89f96, tint: 0xaea7a0 },
   wall: { flat: 0xcbc2b4, tint: 0xdbd6d2 },
   ceiling: { flat: 0xb8ada0, tint: 0xc6bdb3 },
-  block: { flat: 0xa5a29b, tint: 0xb1b2b5 },
+  block: { flat: 0xaaa293, tint: 0xb7b2a3 },
 };
 
 /** Switch a panel material to its baked surface set. */
@@ -476,7 +481,7 @@ export function createMaterials(tier = null) {
     // Warm off-white ceramic. Matte, and lit mostly from all around: the point lights alone made hot spots.
     wall: applyPanels(
       surface('wall', lit({ metalness: 0, roughness: 0.85, envMapIntensity: 1.0 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
-      2.5, 2.5, 0.8, { seamWidth: 0.038, trim: 'wall', lab, contact: 'upright', direct: { diffuse: 0.15, specular: 0.08 } },
+      WALL_PANEL, WALL_PANEL, 0.8, { seamWidth: 0.028, vary: 0.04, trim: 'wall', lab, contact: 'upright', direct: { diffuse: 0.15, specular: 0.08 } },
     ),
     ceiling: applyPanels(
       surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.8 })),

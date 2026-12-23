@@ -62,6 +62,22 @@ describe('lab decoration placement', () => {
     expect(total).toBeGreaterThan(20);
   });
 
+  it('keeps wall props wholly above or below the mid-height rail', () => {
+    let above = 0;
+    for (const cfg of ROOM_CONFIGS) {
+      for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+        const spec = KIT_CATALOG[p.name];
+        if (spec.slot !== 'wall') continue;
+        const low = p.y + spec.bottom;
+        const high = p.y + spec.top;
+        // The rail runs from 2.46 to 2.54 m.
+        expect(high <= 2.46 || low >= 2.54, `${cfg.name} ${p.name} ${low}..${high}`).toBe(true);
+        if (low >= 2.54) above++;
+      }
+    }
+    expect(above).toBeGreaterThan(0);
+  });
+
   it('repeats the same layout for the same seed and thins it at touch density', () => {
     let full = 0;
     let thin = 0;

@@ -11,7 +11,7 @@ const ESCAPE_LIGHT_GAIN = 0.55;
 
 /** Ceiling lamps: a white face (mats.lamp) in a slim charcoal frame, and the colour of the light they give. */
 const LAMP_LIGHT = 0xfff6ea;
-const FRAME_BORDER = 0.06;
+const FRAME_BORDER = 0.04;
 const FRAME_DEPTH = 0.05;
 
 const ACCENT = {

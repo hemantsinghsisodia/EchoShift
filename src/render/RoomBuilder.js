@@ -3,14 +3,14 @@ import { COLORS } from '../core/config.js';
 import { createConeMaterial, createLightCone } from './LightCones.js';
 import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
-import { ceilingPanels } from './CeilingPanels.js';
+import { ceilingPanels, clearOfWalls } from './CeilingPanels.js';
 
 /** Lamp brightness multiplier for the escape chamber. */
 const ESCAPE_LIGHT_GAIN = 1.3;
 
 /** Ceiling lamps: a neutral white face (HDR) in a slim charcoal frame, and the colour of the light they give. */
-const LAMP_FACE = 0xfffaf2;
-const LAMP_GLOW = 1.2;
+const LAMP_FACE = 0xfffefc;
+const LAMP_GLOW = 1.63;
 const LAMP_LIGHT = 0xfff6ea;
 const FRAME_BORDER = 0.06;
 const FRAME_DEPTH = 0.05;
@@ -189,6 +189,8 @@ export function buildLabGeometry(sim, mats, geos) {
     ];
     for (const L of lightDefs) {
       const p = room.toWorld(L.pos[0], L.pos[1], L.pos[2]);
+      const tall = [...room.geometry.walls, ...room.geometry.blocks].filter((b) => b.max[1] > p.y - 1);
+      Object.assign(p, clearOfWalls(p.x, p.z, tall, room.bounds));
       // The escape chamber is the bright surface-light climax: its lamps burn harder than a puzzle room's.
       info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color ?? LAMP_LIGHT), gain: room.kind === 'escape' ? ESCAPE_LIGHT_GAIN : 1 });
     }

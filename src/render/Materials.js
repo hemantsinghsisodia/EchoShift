@@ -82,7 +82,15 @@ const TRIM_SURFACE = `roughnessFactor = mix(mix(roughnessFactor, 0.55, labSkirt)
         normal = normalize(mix(normal, nonPerturbedNormal, max(labSkirt, labRail)));
         #include <lights_physical_fragment>`;
 
-export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false } = {}) {
+/**
+ * `flush` marks the ceiling: the lamps sit in it, so they cannot light it directly. Without this, the point-light
+ * anchors just below would burn white discs into it and set off the bloom.
+ */
+const FLUSH_LIGHT = `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= 0.06;
+        reflectedLight.directSpecular *= 0.06;`;
+
+export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false, flush = false } = {}) {
   const seam = seamDark.toFixed(3);
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
@@ -90,6 +98,7 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { trim = false } 
     const trimDecl = trim ? TRIM_DECL : '';
     const trimColor = trim ? TRIM_COLOR : '';
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
+    if (flush) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', FLUSH_LIGHT);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', PANEL_VARYINGS)
@@ -232,7 +241,7 @@ ${trimDecl}`)
       );
   };
   mat.customProgramCacheKey = () =>
-    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${mat.userData.surfaceMaps ? 'tex11' : 'flat4'}`;
+    `panels-${sizeX}-${sizeY}-${seamDark}-${trim ? 'trim-' : ''}${flush ? 'flush-' : ''}${mat.userData.surfaceMaps ? 'tex11' : 'flat4'}`;
   return mat;
 }
 
@@ -241,7 +250,7 @@ ${trimDecl}`)
  * the albedo map once it is there (the map already carries the true colour).
  */
 const SURFACES = {
-  floor: { flat: 0xa3a19d, tint: 0xd6d6d6 },
+  floor: { flat: 0xa3a19d, tint: 0xb0b0b0 },
   wall: { flat: 0xeee7db, tint: 0xffffff },
   ceiling: { flat: 0xedeae4, tint: 0xffffff },
   block: { flat: 0xa8a7a2, tint: 0xb4b8bd },
@@ -327,15 +336,18 @@ export function createMaterials(tier = null) {
   const m = {
     // Polished light grey floor: soft reflections of the lamps and walls.
     floor: applyPanels(
-      surface('floor', lit({ metalness: 0.05, roughness: 0.32, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
+      surface('floor', lit({ metalness: 0.05, roughness: 0.36, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
       2, 2, 0.8,
     ),
-    // Warm off-white ceramic.
+    // Warm off-white ceramic. Matte: a glossier wall turns each light anchor into a tinted hot spot.
     wall: applyPanels(
-      surface('wall', lit({ metalness: 0, roughness: 0.6, envMapIntensity: 0.5 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
+      surface('wall', lit({ metalness: 0, roughness: 0.85, envMapIntensity: 0.5 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
       2.5, 2.5, 0.6, { trim: true },
     ),
-    ceiling: applyPanels(surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.5 })), 2.5, 2.5, 0.5),
+    ceiling: applyPanels(
+      surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.8 })),
+      2.5, 2.5, 0.5, { flush: true },
+    ),
     block: applyPanels(surface('block', lit({ metalness: 0.35, roughness: 0.45, envMapIntensity: 0.6 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 })), 1.1, 1.1, 0.65),
     door: applyPanels(lit({ color: 0xc3c5c8, metalness: 0.4, roughness: 0.42, envMapIntensity: 0.7 }, { clearcoat: 0.15, clearcoatRoughness: 0.2 }), 0.6, 0.8, 0.5),
     metal: lit({ color: 0x8d929b, metalness: 0.8, roughness: 0.38, envMapIntensity: 0.9 }, { clearcoat: 0.2, clearcoatRoughness: 0.2 }),

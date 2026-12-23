@@ -11,6 +11,8 @@ import { ROOM_CONFIGS } from '../src/rooms/index.js';
 import { buildLabGeometry } from '../src/render/RoomBuilder.js';
 import { createGeometries } from '../src/render/Geometries.js';
 import { Simulation } from '../src/core/Simulation.js';
+import { LabEnvironment } from '../src/render/LabEnvironment.js';
+import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -121,6 +123,69 @@ describe('lab geometry', () => {
       }
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('light anchors and ceiling dressing', () => {
+  const fakeDocument = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) };
+
+  it('never puts a light against a wall or block that reaches up to it', () => {
+    vi.stubGlobal('document', fakeDocument);
+    try {
+      const lab = buildLabGeometry(new Simulation(), createMaterials(TIERS.high), createGeometries());
+      for (const { room, lights } of lab.roomInfo) {
+        for (const { pos } of lights) {
+          const tall = [...room.geometry.walls, ...room.geometry.blocks].filter((b) => b.max[1] > pos.y - 1);
+          for (const b of tall) {
+            const gap = Math.hypot(Math.max(b.min[0] - pos.x, 0, pos.x - b.max[0]), Math.max(b.min[2] - pos.z, 0, pos.z - b.max[2]));
+            expect(gap, `${room.cfg.name} light at ${pos.x},${pos.z}`).toBeGreaterThanOrEqual(1);
+          }
+          expect(pos.x).toBeGreaterThan(room.bounds.minX);
+          expect(pos.x).toBeLessThan(room.bounds.maxX);
+          expect(pos.z).toBeGreaterThan(room.bounds.minZ);
+          expect(pos.z).toBeLessThan(room.bounds.maxZ);
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps ceiling dressing off the lamp faces', () => {
+    let ceilingPieces = 0;
+    for (const cfg of ROOM_CONFIGS) {
+      const lamps = ceilingPanels({ minX: -cfg.w / 2, maxX: cfg.w / 2, minZ: -cfg.d / 2, maxZ: cfg.d / 2 });
+      for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+        if (p.slot !== 'ceiling') continue;
+        ceilingPieces++;
+        const box = decorFootprint(p, KIT_CATALOG[p.name]);
+        for (const l of lamps) {
+          const clear = box.minX >= l.x + l.w / 2 || box.maxX <= l.x - l.w / 2 || box.minZ >= l.z + l.d / 2 || box.maxZ <= l.z - l.d / 2;
+          expect(clear, `${cfg.name} ${p.name} covers a lamp`).toBe(true);
+        }
+      }
+    }
+    // The dressing moves aside; it does not vanish.
+    expect(ceilingPieces).toBeGreaterThan(10);
+  });
+});
+
+describe('reflections and power', () => {
+  it('dims reflections with the power and restores them exactly', () => {
+    const env = Object.create(LabEnvironment.prototype);
+    Object.assign(env, { scene: { environmentIntensity: 0.75 }, bound: [], target: null });
+    const materials = [{ envMapIntensity: 0.5 }, { envMapIntensity: 0.9 }];
+    env.bind(materials);
+    env.bind(materials);
+    for (let i = 0; i < 3; i++) {
+      env.setPower(0.02);
+      expect(env.scene.environmentIntensity).toBeCloseTo(0.015, 10);
+      expect(materials[0].envMapIntensity).toBeCloseTo(0.01, 10);
+      expect(materials[1].envMapIntensity).toBeCloseTo(0.018, 10);
+      env.setPower(1);
+      expect(env.scene.environmentIntensity).toBe(0.75);
+      expect(materials.map((m) => m.envMapIntensity)).toEqual([0.5, 0.9]);
     }
   });
 });

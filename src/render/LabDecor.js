@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ceilingPanels } from './CeilingPanels.js';
 import { COLORS, DOOR_WIDTH } from '../core/config.js';
 
 /** Placement data for the decoration kit. Geometry lives in lab_kit.glb; planning never loads it. */
@@ -167,12 +168,15 @@ export function planDecor(cfg, catalog, rng, { density = 1 } = {}) {
   const doors = doorAabbs(cfg);
   const pits = (cfg.pits ?? []).map((p) => aabb(p[0], p[1], p[2], p[3]));
   const solids = [...(cfg.blocks ?? []), ...(cfg.glass ?? []), ...(cfg.walls ?? [])].map((b) => aabb(b[0], b[2], b[3], b[5]));
+  const lamps = ceilingPanels({ minX: -hw, maxX: hw, minZ: -hd, maxZ: hd }).map((l) => aabb(l.x - l.w / 2, l.z - l.d / 2, l.x + l.w / 2, l.z + l.d / 2));
   const out = [];
 
   function blocked(p, spec) {
     const box = decorFootprint(p, spec);
     if (box.minX < -hw - 0.02 || box.maxX > hw + 0.02 || box.minZ < -hd - 0.02 || box.maxZ > hd + 0.02) return true;
-    if (spec.slot !== 'ceiling') {
+    if (spec.slot === 'ceiling') {
+      for (const lamp of lamps) if (overlaps(box, lamp, 0.15)) return true;
+    } else {
       const top = p.y + spec.top;
       if (p.y < -0.02 || top > h + 0.02) return true;
     }

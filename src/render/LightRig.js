@@ -13,9 +13,10 @@ const SPOT_PENUMBRA = 0.65;
 /** How far the spot's aim point is pulled from straight down toward the room centre (0..1). */
 const AIM_TOWARD_CENTRE = 0.55;
 
-const HEMI_SKY = 0x5068c8;
-const HEMI_GROUND = 0x140a1e;
-const HEMI_BASE = 0.3;
+/** Ambient fill: white from the lamps above, warm bounce from the pale floor below. */
+const HEMI_SKY = 0xffffff;
+const HEMI_GROUND = 0xcfc8bc;
+const HEMI_BASE = 1.0;
 
 /**
  * A fixed pool of point lights that is re-anchored to the active room (and the next one),
@@ -57,7 +58,7 @@ export class LightRig {
     this.mode = 'normal';
     this.power = 1;
     this.emergency = 0;
-    this.baseIntensity = 30;
+    this.baseIntensity = 14;
     this.lastTime = 0;
     this.red = new THREE.Color(1, 0.06, 0.08);
     this.centre = new THREE.Vector3();
@@ -186,6 +187,7 @@ export class LightRig {
       intensity *= glitch;
       s.light.intensity = intensity;
     }
-    this.hemi.intensity = HEMI_BASE * Math.max(0.12, this.power) * (1 - 0.6 * this.emergency);
+    // Almost no floor under the ambient: white walls turn any leftover light into a dim grey box instead of a blackout.
+    this.hemi.intensity = HEMI_BASE * Math.max(0.02, this.power) * (1 - 0.6 * this.emergency);
   }
 }

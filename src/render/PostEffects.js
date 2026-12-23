@@ -95,7 +95,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 
 /** Lens dirt: a procedural smudge texture lit up by the bloom buffer (so it only shows near glare). */
 export class LensDirtEffect extends Effect {
-  constructor(bloomTexture, dirtTexture, strength = 2.2) {
+  constructor(bloomTexture, dirtTexture, strength = 0.6) {
     super('LensDirtEffect', DIRT_FRAG, {
       blendFunction: BlendFunction.SRC,
       uniforms: new Map([
@@ -178,7 +178,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 
 /** Per-room accent tint, applied after the LUT. `tint` is normalised so its brightest channel is 1. */
 export class AccentGradeEffect extends Effect {
-  constructor(amount = 0.22) {
+  constructor(amount = 0.04) {
     super('AccentGradeEffect', ACCENT_FRAG, {
       blendFunction: BlendFunction.SRC,
       uniforms: new Map([

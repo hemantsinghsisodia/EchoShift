@@ -96,6 +96,7 @@ export class SceneView {
       scene: this.scene,
       shake: this.shake,
       coneMats: { ...this.lab.coneMats, ...nodeCones },
+      labEnv: renderer.labEnv,
     });
     this.echoViews = new Map();
     this.decor = null;

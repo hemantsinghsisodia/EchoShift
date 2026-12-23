@@ -19,8 +19,9 @@ import { setConeLook, setConeResolution } from './LightCones.js';
 
 /**
  * Tone mapper and exposure. ACES Filmic won an A/B against AgX and Neutral: AgX lifts the blacks
- * and desaturates the blue neon (hazy, less contrast); ACES keeps deep blacks and punchy colour,
- * like the pre-PostFX look. Exposure is tuned so mid-tones match the old frame brightness.
+ * and desaturates saturated colour (hazy, less contrast); ACES keeps deep blacks and punchy colour.
+ * Its shoulder also keeps lit white walls below clipping. Exposure is tuned against the concept
+ * image in docs/concepts/room-main.webp.
  */
 export const TONE_EXPOSURE = 1.2;
 /** How much of the hue-keeping tone curve is blended over plain ACES (see NeonToneMapEffect). */
@@ -29,10 +30,12 @@ export const TONE_KEEP = 0.8;
 /**
  * Bloom picks its bright pixels by the *strongest colour channel* instead of Rec.709 luminance.
  * Saturated neon has a low luminance (a pure blue or red at HDR 2.0 is only ~0.4) and would never
- * clear the threshold, so lasers, plates and the blue trims did not glow at all; max-channel makes
- * every hue bloom evenly while dim lit surfaces (all channels < 1) stay out of it.
+ * clear the threshold, so lasers, plates and the trims did not glow at all; max-channel makes
+ * every hue bloom evenly. The threshold sits above the brightest lit surface and above the ceiling
+ * lamps' faces: the lamps cover a large part of the screen, and if they bloomed the whole frame
+ * would haze over and lose their slim frames.
  */
-export const BLOOM_THRESHOLD = 1;
+export const BLOOM_THRESHOLD = 1.7;
 export function useValueThreshold(bloom) {
   const material = bloom.luminanceMaterial;
   material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b));');
@@ -236,12 +239,13 @@ export class PostFX {
           blendFunction: BlendFunction.MULTIPLY,
           samples: tier.aoSamples ?? (half ? 9 : 13),
           rings: 7,
-          radius: 0.07,
+          radius: 0.08,
           intensity: 3,
           bias: 0.02,
           fade: 0.05,
           minRadiusScale: 0.3,
-          luminanceInfluence: 0.75,
+          // Low on purpose: at 0.75 the occlusion switches itself off on bright surfaces, which here is everything.
+          luminanceInfluence: 0.2,
           worldDistanceThreshold: 22,
           worldDistanceFalloff: 10,
           worldProximityThreshold: 0.35,
@@ -260,7 +264,7 @@ export class PostFX {
         mipmapBlur: true,
         luminanceThreshold: BLOOM_THRESHOLD,
         luminanceSmoothing: 0.35,
-        intensity: 1.55,
+        intensity: 0.6,
         radius: 0.85,
         levels: tier.bloom.levels,
         resolutionScale: tier.bloom.resolutionScale,
@@ -300,11 +304,11 @@ export class PostFX {
     this.accentFx = new AccentGradeEffect();
     this.accentFx.tint.copy(this.accent);
     effects.push(this.accentFx);
-    effects.push(new VignetteEffect({ offset: 0.32, darkness: 0.62 }));
+    effects.push(new VignetteEffect({ offset: 0.32, darkness: 0.3 }));
 
     if (tier.filmFx) {
       const noise = new NoiseEffect({ blendFunction: BlendFunction.SCREEN, premultiply: true });
-      noise.blendMode.opacity.value = 0.1;
+      noise.blendMode.opacity.value = 0.04;
       effects.push(noise);
     }
 

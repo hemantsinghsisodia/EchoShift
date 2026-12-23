@@ -27,3 +27,30 @@ export function ceilingPanels({ minX, maxX, minZ, maxZ }) {
   }
   return lamps;
 }
+
+/** A light this close to a white wall burns a hot spot into it (m). */
+const LIGHT_CLEARANCE = 1.2;
+const NUDGE_STEP = 0.25;
+const NUDGE_REACH = 4;
+
+/**
+ * The nearest spot to `(x, z)`, inside `bounds`, that keeps its clearance from every box in `boxes`
+ * (`{ min: [x, y, z], max: [x, y, z] }`). Returns the given spot when it is already clear, or when nothing nearby is.
+ */
+export function clearOfWalls(x, z, boxes, { minX, maxX, minZ, maxZ }) {
+  const clear = (px, pz) =>
+    px >= minX + LIGHT_CLEARANCE && px <= maxX - LIGHT_CLEARANCE && pz >= minZ + LIGHT_CLEARANCE && pz <= maxZ - LIGHT_CLEARANCE &&
+    boxes.every((b) => Math.hypot(Math.max(b.min[0] - px, 0, px - b.max[0]), Math.max(b.min[2] - pz, 0, pz - b.max[2])) >= LIGHT_CLEARANCE);
+  if (clear(x, z)) return { x, z };
+  const n = Math.round(NUDGE_REACH / NUDGE_STEP);
+  let best = null;
+  for (let i = -n; i <= n; i++) {
+    for (let j = -n; j <= n; j++) {
+      const dx = i * NUDGE_STEP;
+      const dz = j * NUDGE_STEP;
+      const cost = dx * dx + dz * dz;
+      if ((!best || cost < best.cost) && clear(x + dx, z + dz)) best = { x: x + dx, z: z + dz, cost };
+    }
+  }
+  return best ? { x: best.x, z: best.z } : { x, z };
+}

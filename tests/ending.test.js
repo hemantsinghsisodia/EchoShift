@@ -58,6 +58,7 @@ describe('ending visuals', () => {
       scene: { fog: { color: new THREE.Color(FOG_COLOR) }, background: new THREE.Color(FOG_COLOR) },
       shake: { sustained: 0 },
       coneMats: { lamp: { uniforms: { uIntensity: { value: 0.5 } } } },
+      labEnv: { power: 1, setPower(k) { this.power = k; } },
     };
     return { ...stubs, cone: stubs.coneMats.lamp.uniforms.uIntensity, fx: new EndingFX(stubs) };
   };
@@ -75,6 +76,17 @@ describe('ending visuals', () => {
     expect([lightRig.power, lightRig.emergency]).toEqual([0.25, 1]);
     expect(shake.sustained).toBeCloseTo(0.22);
     expect(fx.relief).toBe(0);
+  });
+
+  it('blacks out fog and reflections when the power fails', () => {
+    const { fx, scene, labEnv } = build();
+    fx.start();
+    fx.update(1 / 60, 0, 2, false);
+    for (const color of [scene.fog.color, scene.background]) expect(Math.max(color.r, color.g, color.b)).toBeLessThan(0.03);
+    expect(labEnv.power).toBeLessThan(0.05);
+    frames(fx, 1, true);
+    expect(scene.fog.color.getHex()).toBe(FOG_COLOR);
+    expect(labEnv.power).toBe(1);
   });
 
   it('eases back to full power within about 0.6s once the player is in the escape chamber', () => {

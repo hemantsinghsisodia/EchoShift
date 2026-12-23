@@ -7,7 +7,9 @@ import { HeightFog } from './HeightFog.js';
 import { FloorReflector, NO_REFLECTION_LAYER } from './FloorReflector.js';
 import { setLineViewHeight } from './LineWiden.js';
 
-export const FOG_COLOR = 0x05060d;
+/** Pale warm haze: distance softens toward the walls' own colour. */
+export const FOG_COLOR = 0xd9dad8;
+const FOG_DENSITY = 0.008;
 
 /** WebGL renderer, scene, first-person camera and the cinematic post-processing chain (PostFX). */
 export class Renderer {
@@ -30,7 +32,7 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(FOG_COLOR);
     // Denser near the floor on atmosphere tiers (Medium+); strength 0 is the plain exponential fog.
-    this.scene.fog = new HeightFog(FOG_COLOR, 0.03, tier.atmosphere ? 1 : 0);
+    this.scene.fog = new HeightFog(FOG_COLOR, FOG_DENSITY, tier.atmosphere ? 1 : 0);
 
     // Shadow maps exist only on tiers that ask for them. PCFSoftShadowMap was removed in three r184+;
     // PCFShadowMap is the soft (Vogel-disk filtered) variant, softened further by light.shadow.radius.

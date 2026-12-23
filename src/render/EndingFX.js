@@ -13,7 +13,8 @@ const RELIEF = 0.6;
  * in the escape chamber, full power eases back in (white lamps, normal fog, no rumble).
  */
 export class EndingFX {
-  constructor({ lightRig, mats, scene, shake, coneMats }) {
+  constructor({ lightRig, mats, scene, shake, coneMats, labEnv = null }) {
+    this.labEnv = labEnv;
     this.lightRig = lightRig;
     this.mats = mats;
     this.scene = scene;
@@ -62,7 +63,9 @@ export class EndingFX {
     this.coneMats.forEach((m, i) => {
       m.uniforms.uIntensity.value = this.coneBase[i] * Math.max(0.05, power) * (1 - 0.7 * emergency);
     });
-    this.scene.fog.color.copy(this.fogBase).lerp(this.fogRed, emergency);
+    // In a bright lab the reflections and the fog would light the blackout on their own: both follow the power.
+    this.labEnv?.setPower(Math.max(0.02, power) * (1 - 0.6 * emergency));
+    this.scene.fog.color.copy(this.fogBase).multiplyScalar(power).lerp(this.fogRed, emergency);
     this.scene.background.copy(this.scene.fog.color);
     this.shake.sustained = emergency * 0.22;
   }

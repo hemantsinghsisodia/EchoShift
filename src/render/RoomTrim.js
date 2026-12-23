@@ -227,6 +227,8 @@ export function buildTrim(kit, material, rooms, { studs = true } = {}) {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
+    // Too small to shade anything around it: left out of the ambient occlusion pre-pass.
+    mesh.userData.noAO = true;
     group.add(mesh);
   }
   return group.children.length ? group : null;

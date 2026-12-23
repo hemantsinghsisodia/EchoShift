@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   BlendFunction,
   BloomEffect,
-  BoxBlurPass,
   EffectComposer,
   EffectPass,
   GodRaysEffect,
@@ -11,6 +10,7 @@ import {
   NormalPass,
   RenderPass,
   SMAAEffect,
+  ShaderPass,
   SMAAPreset,
   SSAOEffect,
   VignetteEffect,
@@ -112,7 +112,7 @@ class SwitchableGodRays extends GodRaysEffect {
  * the main RenderPass, so its depth texture is what the light cones read for their soft fade
  * (the main pass's own depth cannot be sampled while it is being drawn into).
  */
-class SceneNormalPass extends NormalPass {
+export class SceneNormalPass extends NormalPass {
   constructor(scene, camera, options) {
     const renderTarget = new THREE.WebGLRenderTarget(1, 1, {
       minFilter: THREE.NearestFilter,
@@ -130,7 +130,7 @@ class SceneNormalPass extends NormalPass {
   }
 
   static skips(o) {
-    if (o.isPoints || o.isSprite || o.isLine) return true;
+    if (o.isPoints || o.isSprite || o.isLine || o.userData.noAO) return true;
     const m = o.material;
     if (!m) return false;
     return Array.isArray(m) ? m.some((x) => x.transparent) : m.transparent === true;
@@ -152,13 +152,44 @@ class SceneNormalPass extends NormalPass {
 }
 
 /**
+ * A 4x4 box blur in one pass. Each of its four taps lands on the corner between four texels, so the linear filter
+ * averages those for free: a third of the fetches of a two-pass blur, and one pass fewer.
+ */
+const aoBlurMaterial = () =>
+  new THREE.ShaderMaterial({
+    name: 'AOBlurMaterial',
+    uniforms: { inputBuffer: new THREE.Uniform(null), texel: new THREE.Uniform(new THREE.Vector2()) },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = position.xy * 0.5 + 0.5;
+        gl_Position = vec4(position.xy, 1.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D inputBuffer;
+      uniform vec2 texel;
+      varying vec2 vUv;
+      void main() {
+        gl_FragColor = 0.25 * (
+          texture2D(inputBuffer, vUv + texel * vec2(-1.5, -1.5)) + texture2D(inputBuffer, vUv + texel * vec2(0.5, -1.5)) +
+          texture2D(inputBuffer, vUv + texel * vec2(-1.5, 0.5)) + texture2D(inputBuffer, vUv + texel * vec2(0.5, 0.5)));
+      }
+    `,
+    blending: THREE.NoBlending,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+/**
  * SSAO with a small box blur on its buffer. The samples are randomly rotated per pixel and the library does not
  * smooth them; the speckle was invisible on dark surfaces and reads as dirt on white ones.
  */
 export class SmoothSSAOEffect extends SSAOEffect {
   constructor(camera, normalBuffer, options) {
     super(camera, normalBuffer, options);
-    this.blur = new BoxBlurPass({ kernelSize: 5 });
+    this.blur = new ShaderPass(aoBlurMaterial());
     this.blurred = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     this.blurred.texture.name = 'AO.Smoothed';
     this.uniforms.get('aoBuffer').value = this.blurred.texture;
@@ -172,7 +203,7 @@ export class SmoothSSAOEffect extends SSAOEffect {
   setSize(width, height) {
     super.setSize(width, height);
     const { width: w, height: h } = this.renderTarget;
-    this.blur.setSize(w, h);
+    this.blur.fullscreenMaterial.uniforms.texel.value.set(1 / w, 1 / h);
     this.blurred.setSize(w, h);
   }
 

@@ -53,7 +53,7 @@ const DOOR_PAD = 1.2;
 const PIT_PAD = 0;
 const WALL_PAD = 0.25;
 /** At most one ceiling piece per this many square metres. */
-const CEILING_AREA = 12;
+const CEILING_AREA = 40;
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -285,7 +285,7 @@ export function loadLabKit() {
 }
 
 /**
- * One instanced mesh per prop, plus a spinning fan mesh. Missing kit meshes are skipped.
+ * One instanced mesh per prop and room, plus a spinning fan mesh. Missing kit meshes are skipped.
  * Returns null when nothing could be built.
  */
 export function buildDecor(gltf, rooms, quality = 'high') {
@@ -316,16 +316,19 @@ export function buildDecor(gltf, rooms, quality = 'high') {
         rotY: p.rotY,
         color: accent,
       };
-      if (!buckets.has(p.name)) buckets.set(p.name, []);
-      buckets.get(p.name).push(world);
+      const key = `${room.index}:${p.name}`;
+      if (!buckets.has(key)) buckets.set(key, { name: p.name, room: room.index, items: [] });
+      buckets.get(key).items.push(world);
       if (p.name === 'decor_vent') vents.push(world);
     }
   }
 
-  for (const [name, items] of buckets) {
+  // Split by room so the rooms out of sight (and out of the frustum) cost nothing.
+  for (const { name, room, items } of buckets.values()) {
     const geo = kit.geometry(name);
     const mesh = new THREE.InstancedMesh(geo, material, items.length);
     mesh.name = name;
+    mesh.userData.room = room;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       q.setFromAxisAngle(up, it.rotY);
@@ -386,6 +389,13 @@ class DecorView {
     this.m = new THREE.Matrix4();
     this.axis = new THREE.Vector3(0, 0, 1);
     this.scale = new THREE.Vector3(1, 1, 1);
+  }
+
+  /** Only the current room and its neighbours are drawn, like the puzzle objects. */
+  showRooms(current) {
+    for (const mesh of this.group.children) {
+      if (mesh.userData.room !== undefined) mesh.visible = Math.abs(mesh.userData.room - current) <= 1;
+    }
   }
 
   update(time) {

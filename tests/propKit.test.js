@@ -203,7 +203,7 @@ describe('dressing from the kit', () => {
     let vents = 0;
     for (const cfg of ROOM_CONFIGS) {
       const ceiling = planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id)).filter((p) => p.slot === 'ceiling');
-      expect(ceiling.length, cfg.name).toBeLessThanOrEqual(Math.floor((cfg.w * cfg.d) / 12));
+      expect(ceiling.length, cfg.name).toBeLessThanOrEqual(Math.floor((cfg.w * cfg.d) / 40));
       vents += ceiling.filter((p) => p.name === 'decor_ceiling_vent').length;
     }
     expect(vents).toBeGreaterThan(5);

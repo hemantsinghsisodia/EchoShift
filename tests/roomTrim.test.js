@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { roomTrim, buildTrim, TRIM_PARTS } from '../src/render/RoomTrim.js';
 import { createPropKit, createKitMaterial } from '../src/render/PropKit.js';
-import { KIT_CATALOG, planDecor, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
-import { createMaterials, WALL_PANEL, RAIL } from '../src/render/Materials.js';
+import { KIT_CATALOG, planDecor, buildDecor, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
+import { SceneNormalPass } from '../src/render/PostFX.js';
+import { createMaterials, setPanelDetail, WALL_PANEL, RAIL } from '../src/render/Materials.js';
 import { buildLabGeometry } from '../src/render/RoomBuilder.js';
 import { createGeometries } from '../src/render/Geometries.js';
 import { ceilingPanels } from '../src/render/CeilingPanels.js';
@@ -13,13 +14,14 @@ import { TIERS } from '../src/render/Quality.js';
 import { Simulation } from '../src/core/Simulation.js';
 import { DOOR_WIDTH } from '../src/core/config.js';
 
+let gltf;
 let kit;
 let sim;
 
 beforeAll(async () => {
   const data = fs.readFileSync('public/models/lab_kit.glb');
   const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
-  const gltf = await new Promise((ok, no) => new GLTFLoader().parse(buffer, '', ok, no));
+  gltf = await new Promise((ok, no) => new GLTFLoader().parse(buffer, '', ok, no));
   kit = createPropKit(gltf);
   sim = new Simulation();
 });
@@ -206,5 +208,94 @@ describe('wall props and the rail', () => {
       expect(g.boundingBox.min.y, name).toBeLessThanOrEqual(spec.bottom + 0.006);
       expect(g.boundingBox.max.y, name).toBeLessThanOrEqual(spec.top + 0.006);
     }
+  });
+});
+
+describe('cheaper panels', () => {
+  const fragmentOf = (mat) => {
+    mat.userData.surfaceMaps = { albedo: null, normal: null, orm: null, emissive: null };
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+    mat.onBeforeCompile(shader, null);
+    return shader.fragmentShader;
+  };
+  const PANELS = ['floor', 'wall', 'ceiling', 'block'];
+
+  it('does not read maps that change nothing', () => {
+    // There is no emissive map (the stand-in is black) and the ORM's metalness channel is 1 everywhere.
+    for (const key of PANELS) {
+      const fragment = fragmentOf(createMaterials(TIERS.high)[key]);
+      expect(fragment, key).not.toContain('textureGrad(uEmissive');
+      expect(fragment.match(/textureGrad\(uOrm/g), key).toHaveLength(1);
+    }
+  });
+
+  it('shortens the shader on the lower tiers only, and follows a live tier change', () => {
+    const low = createMaterials(TIERS.low);
+    const medium = createMaterials(TIERS.medium);
+    const high = createMaterials(TIERS.high);
+    for (const key of PANELS) {
+      expect(low[key].defines.LAB_LOW, key).toBe(1);
+      expect(low[key].defines.LAB_LOWER, key).toBe(1);
+      expect(medium[key].defines.LAB_LOW, key).toBeUndefined();
+      expect(medium[key].defines.LAB_LOWER, key).toBe(1);
+      expect(high[key].defines.LAB_LOW, key).toBeUndefined();
+      expect(high[key].defines.LAB_LOWER, key).toBeUndefined();
+    }
+    const version = high.wall.version;
+    setPanelDetail(high, TIERS.low);
+    expect(high.wall.defines.LAB_LOW).toBe(1);
+    expect(high.wall.version).toBeGreaterThan(version);
+    setPanelDetail(high, TIERS.medium);
+    expect(high.floor.defines.LAB_LOW).toBeUndefined();
+  });
+});
+
+describe('lamp highlights nobody can see', () => {
+  const fragmentOf = (mat) => {
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+    mat.onBeforeCompile(shader, null);
+    return shader.fragmentShader;
+  };
+
+  it('leaves the point lights\' highlights off the floor, and off walls and ceiling on the lower tiers', () => {
+    const mats = createMaterials(TIERS.high);
+    // Three's lighting loop hands the macro these seven, in this order.
+    expect(THREE.ShaderChunk.lights_fragment_begin).toContain('RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight )');
+    for (const [key, define] of [['floor', 'LAB_NO_HIGHLIGHT'], ['wall', 'LAB_FAINT_HIGHLIGHT'], ['ceiling', 'LAB_FAINT_HIGHLIGHT']]) {
+      const fragment = fragmentOf(mats[key]);
+      expect(fragment, key).toContain(`#define ${define}`);
+      expect(fragment.indexOf('#define RE_Direct('), key).toBeGreaterThan(fragment.indexOf('void main'));
+      expect(fragment.indexOf('#define RE_Direct('), key).toBeLessThan(fragment.indexOf('#include <lights_fragment_begin>'));
+    }
+    expect(fragmentOf(mats.block)).not.toContain('#define LAB_FAINT_HIGHLIGHT');
+    expect(fragmentOf(mats.block)).not.toContain('#define LAB_NO_HIGHLIGHT');
+  });
+});
+
+describe('cheaper drawing', () => {
+  it('draws only the dressing of this room and its neighbours', () => {
+    const decor = buildDecor(gltf, sim.rooms, 'high');
+    const tagged = decor.group.children.filter((m) => m.userData.room !== undefined);
+    expect(new Set(tagged.map((m) => m.userData.room)).size).toBe(sim.rooms.length);
+    for (const mesh of tagged) {
+      // Every instance belongs to the room the mesh is tagged with, so one box around it culls well.
+      const { bounds } = sim.rooms[mesh.userData.room];
+      const at = new THREE.Vector3();
+      const m = new THREE.Matrix4();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        at.setFromMatrixPosition(m);
+        expect(at.x >= bounds.minX && at.x <= bounds.maxX && at.z >= bounds.minZ && at.z <= bounds.maxZ, mesh.name).toBe(true);
+      }
+    }
+    decor.showRooms(5);
+    for (const mesh of tagged) expect(mesh.visible, `${mesh.name} ${mesh.userData.room}`).toBe(Math.abs(mesh.userData.room - 5) <= 1);
+  });
+
+  it('leaves the small trim out of the ambient occlusion pre-pass', () => {
+    const trim = buildTrim(kit, createKitMaterial(), sim.rooms);
+    for (const mesh of trim.children) expect(SceneNormalPass.skips(mesh), mesh.name).toBe(true);
+    const solid = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    expect(SceneNormalPass.skips(solid)).toBe(false);
   });
 });

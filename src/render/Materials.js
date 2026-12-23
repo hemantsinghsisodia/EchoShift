@@ -173,6 +173,11 @@ const CONTACT_COLOR = {
  * polished floor shows. It takes the place of the point lights' highlights, which were round white blobs no lamp could make.
  */
 const LAMP_REFLECTION = `
+        #ifdef LAB_LOWER
+          #define LAB_LAMP_WEIGHT 13.0
+        #else
+          #define LAB_LAMP_WEIGHT 25.0
+        #endif
         if (vWNorm.y > 0.5 && vWPos.y < 0.05) {
           vec3 labV = normalize(cameraPosition - vWPos);
           vec3 labR = vec3(-labV.x, max(labV.y, 0.02), -labV.z);
@@ -181,10 +186,15 @@ const LAMP_REFLECTION = `
             vec4 rc = uLabRoom[i];
             if (vWPos.x < rc.x || vWPos.x > rc.z || vWPos.z < rc.y || vWPos.z > rc.w) continue;
             float reach = uLabRoomH[i] / labR.y;
-            for (int k = -4; k <= 4; k++) {
+            #ifdef LAB_LOWER
+              // Every other tap of the same streak; the weights (5 - |k|) then add up to 13, not 25.
+              for (int k = -4; k <= 4; k += 2) {
+            #else
+              for (int k = -4; k <= 4; k++) {
+            #endif
               vec2 hit = vWPos.xz + labR.xz * reach * (1.0 + 0.035 * float(k));
               float inside = step(rc.x, hit.x) * step(hit.x, rc.z) * step(rc.y, hit.y) * step(hit.y, rc.w);
-              labLamp += inside * labMapAt(hit).b * (5.0 - abs(float(k))) / 25.0;
+              labLamp += inside * labMapAt(hit).b * (5.0 - abs(float(k))) / LAB_LAMP_WEIGHT;
             }
           }
           float fres = 0.08 + 0.92 * pow(1.0 - clamp(labV.y, 0.0, 1.0), 3.0);
@@ -208,6 +218,20 @@ const directScale = ({ diffuse, specular }) => `#include <lights_fragment_end>
         #ifdef USE_CLEARCOAT
           clearcoatSpecularDirect *= ${specular.toFixed(2)};
         #endif`;
+
+/** A surface that keeps less of the lamps' highlight than this shows next to none of it. */
+const FAINT_HIGHLIGHT = 0.1;
+
+/**
+ * Leaves the point lights' highlights out where their scale throws them away: the floor takes none on any tier,
+ * and on Low and Medium the walls and ceiling drop the trace they keep. The lamps' diffuse light is exactly what
+ * three computes; only the costly microfacet highlight is skipped.
+ */
+const NO_HIGHLIGHT = `#if defined( LAB_NO_HIGHLIGHT ) || ( defined( LAB_LOWER ) && defined( LAB_FAINT_HIGHLIGHT ) )
+        #undef RE_Direct
+        #define RE_Direct( L, P, N, V, CN, M, R ) R.directDiffuse += saturate( dot( N, L.direction ) ) * L.color * BRDF_Lambert( M.diffuseContribution ) * ( 1.0 - F_Schlick( M.specularColor, M.specularF90, saturate( dot( V, normalize( L.direction + V ) ) ) ) )
+        #endif
+        #include <lights_fragment_begin>`;
 
 /**
  * The brightest a lit panel may get. A lamp's light anchor hangs close enough to some walls to lift a patch of plain
@@ -234,7 +258,11 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
     // Appended to the colour chunk, the common chunk and just before the material is assembled.
-    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${trim ? TRIM_DECL[trim] : ''}`;
+    const highlight = !direct || direct.specular >= FAINT_HIGHLIGHT ? '' : direct.specular > 0 ? '#define LAB_FAINT_HIGHLIGHT' : '#define LAB_NO_HIGHLIGHT';
+    // Walls and ceiling: rough, and lit from all around.
+    const matte = contact === 'ceiling' || trim === 'wall' ? '#define LAB_MATTE' : '';
+    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
+    if (highlight) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', NO_HIGHLIGHT);
     const paint = `${seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
     if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
@@ -271,7 +299,6 @@ ${decl}`)
     shader.uniforms.uAlbedo = { value: maps.albedo };
     shader.uniforms.uSurfNormal = { value: maps.normal };
     shader.uniforms.uOrm = { value: maps.orm };
-    shader.uniforms.uEmissive = { value: maps.emissive };
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -282,7 +309,6 @@ ${decl}`)
         uniform sampler2D uAlbedo;
         uniform sampler2D uSurfNormal;
         uniform sampler2D uOrm;
-        uniform sampler2D uEmissive;
         ${REFL_TILT_DECL}
         ${decl}
         ${PUV_FN}`,
@@ -290,6 +316,7 @@ ${decl}`)
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
+        #ifndef LAB_LOW
         {
           vec3 N = normalize(vWNorm);
           vec3 an2 = abs(N);
@@ -339,7 +366,8 @@ ${decl}`)
             labReflTilt = rt * min(1.0, LAB_TILT_MAX / max(length(rt), 1e-5));
           }
           #endif
-        }`,
+        }
+        #endif`,
       )
       .replace(
         '#include <color_fragment>',
@@ -360,18 +388,14 @@ ${decl}`)
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * textureGrad(uOrm, tuv, tGx, tGy).g, 0.04, 1.0);`,
-      )
-      .replace(
-        '#include <metalnessmap_fragment>',
-        `#include <metalnessmap_fragment>
-        metalnessFactor = clamp(metalnessFactor * textureGrad(uOrm, tuv, tGx, tGy).b, 0.0, 1.0);`,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        totalEmissiveRadiance += textureGrad(uEmissive, tuv, tGx, tGy).rgb * step(0.82, hsh) * 1.2;`,
+        #if defined( LAB_LOW ) || ( defined( LAB_LOWER ) && defined( LAB_MATTE ) )
+          // The map's mean: its scratches only show where a surface reflects.
+          roughnessFactor = clamp(roughnessFactor * 0.88, 0.04, 1.0);
+        #else
+          roughnessFactor = clamp(roughnessFactor * textureGrad(uOrm, tuv, tGx, tGy).g, 0.04, 1.0);
+        #endif`,
       );
+    // The metalness channel of the ORM map is 1 everywhere and there is no emissive map, so neither is read.
   };
   mat.customProgramCacheKey = () =>
     `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
@@ -393,6 +417,28 @@ const SURFACES = {
   ceiling: { flat: 0xb8ada0, tint: 0xc6bdb3 },
   block: { flat: 0xaaa293, tint: 0xb7b2a3 },
 };
+
+/** The surfaces that cover the screen, and so the ones worth a shorter shader. */
+const PANEL_SURFACES = ['floor', 'wall', 'ceiling', 'block'];
+
+/**
+ * What the panel shaders leave out to save time. Low draws without the normal maps (the seams are drawn in colour
+ * anyway); Low and Medium take fewer taps for the lamp reflections and drop what the walls and ceiling barely show.
+ * Shader defines, so the other tiers pay nothing for the choice.
+ */
+export function setPanelDetail(mats, tier) {
+  const wanted = { LAB_LOW: tier?.name === 'low', LAB_LOWER: tier?.name === 'low' || tier?.name === 'medium' };
+  for (const key of PANEL_SURFACES) {
+    const mat = mats[key];
+    if (Object.entries(wanted).every(([name, on]) => !!mat.defines[name] === on)) continue;
+    mat.defines = { ...mat.defines };
+    for (const [name, on] of Object.entries(wanted)) {
+      if (on) mat.defines[name] = 1;
+      else delete mat.defines[name];
+    }
+    mat.needsUpdate = true;
+  }
+}
 
 /** Switch a panel material to its baked surface set. */
 export function useSurfaceMaps(mat, set) {
@@ -515,6 +561,7 @@ export function createMaterials(tier = null) {
     cyan: glow(COLORS.cyan, 1.8),
     off: glow(0x1a2233, 1),
   };
+  setPanelDetail(m, tier);
   m.neon.userData.baseColor = m.neon.color.clone();
   m.lamp.userData.baseColor = m.lamp.color.clone();
   m.lab = lab;

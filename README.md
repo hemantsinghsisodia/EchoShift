@@ -45,7 +45,7 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 
 | Tier | What you get |
 | --- | --- |
-| Low | The mobile default. SMAA, half-res bloom, 512px textures, thinner decor, no ambient occlusion, shadows or atmosphere, and a CSS filter for corruption glitches. |
+| Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, and a CSS filter for corruption glitches. |
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
 | High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
 | Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
@@ -168,4 +168,11 @@ It prints `console.table`s and returns the numbers as JSON (also in `window.__ec
 
 ## Credits
 
-The lab props (`public/models/lab_kit.glb`) and the baked surface textures (`public/textures/`) are part of this repo. The Echo is the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html) (`public/models/echo.glb`). CC0 does not require credit; this line is here so the source of the model is clear.
+The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so both can be rebuilt after a change:
+
+```bash
+blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
+python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
+```
+
+The Echo is the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html) (`public/models/echo.glb`). CC0 does not require credit; this line is here so the source of the model is clear.

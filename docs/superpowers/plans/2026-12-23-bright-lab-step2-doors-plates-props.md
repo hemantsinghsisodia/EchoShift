@@ -90,7 +90,7 @@ Props keep their names and the footprints in `KIT_CATALOG` (nothing deeper or wi
 
 - [ ] **Step 1: Failing tests** (`tests/propKit.test.js`, parsing the real file with `GLTFLoader.parse`): every node in Task 1 exists; every `KIT_CATALOG` prop fits its width, depth and top or hang within 0.02 m; `door_post` never crosses x = 0.15 toward the opening; `plate_base` is at most 0.1 high; `createPropKit(null)` is null and `kit.geometry('nope')` is null.
 - [ ] **Step 2: Material.** Kinds in linear colour: charcoal and paint as in today's `decorMaterial`; brass about (0.60, 0.40, 0.14), metalness 0.85, roughness 0.35; steel about (0.42, 0.43, 0.45), metalness 0.7, roughness 0.4; orange about (0.85, 0.22, 0.02), metalness 0, roughness 0.45. Multiply diffuse and ambient by the baked shading. `Kit_Emissive` follows `energyShared.uPower`, so screens fail in the ending's blackout. Bind the material to the lab environment so reflections follow the power as well, also when the kit arrives late.
-- [ ] **Step 3:** `LabDecor` uses it. Add `decor_ceiling_vent` to the catalogue and to the lab, security and data themes (these have bare ceilings now). Keep ceiling props sparse: at most one per 12 square metres.
+- [ ] **Step 3:** `LabDecor` uses it. Add `decor_ceiling_vent` to the catalogue and to the lab, security and data themes (these have bare ceilings now). Keep ceiling props sparse: at most one per 40 square metres (12 looked cluttered in the large rooms).
 - [ ] **Step 4:** `npm test`, **commit** `feat: shared kit material and new lab props`.
 - [ ] **Step 5: Stop and report** with the previews and one in-game screenshot. The main session reviews the look before Task 3.
 

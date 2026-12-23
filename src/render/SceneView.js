@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { COLORS, PLAYER, TICK_RATE } from '../core/config.js';
-import { createMaterials, useSurfaceMaps } from './Materials.js';
+import { createMaterials, useSurfaceMaps, setPanelDetail } from './Materials.js';
 import { createGeometries } from './Geometries.js';
 import { buildLabGeometry } from './RoomBuilder.js';
 import { LightRig } from './LightRig.js';
@@ -191,6 +191,7 @@ export class SceneView {
 
   /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only), lit dust. */
   applyTier(tier) {
+    setPanelDetail(this.mats, tier);
     this.mats.lab.uLampMirror.value = tier.planarFloor ? 0 : 1;
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
     this.particles.setLit(tier.atmosphere);
@@ -212,6 +213,7 @@ export class SceneView {
     this.dustCones = this.conesIn(index);
     this.visibleRoom = index;
     this.roomGroups.forEach((g, i) => (g.visible = Math.abs(i - index) <= 1));
+    this.decor?.showRooms(index);
     info.forEach((ri, i) => {
       for (const c of ri.cones) c.visible = Math.abs(i - index) <= 1;
     });
@@ -355,6 +357,7 @@ export class SceneView {
     if (!decor) return;
     this.decor = decor;
     this.scene.add(decor.group);
+    if (this.visibleRoom >= 0) decor.showRooms(this.visibleRoom);
     // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
     this.renderer.labEnv.bind([decor.material]);
   }

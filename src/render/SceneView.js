@@ -18,7 +18,7 @@ import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
 import { FLAG_WALKING } from '../player/Player.js';
 
 /** Exposure multiplier in the escape chamber, so the surface-light climax reads brighter than the lab. */
-export const ESCAPE_EXPOSURE = 1.3;
+export const ESCAPE_EXPOSURE = 1.1;
 
 /**
  * Whether any glass can be seen from room `current`: its own, or a neighbour's through the door between the two while

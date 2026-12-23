@@ -201,13 +201,14 @@ export function applyFloorReflection(material, reflector, { softGrooves = true }
           float fres = 0.1 + 0.9 * pow(1.0 - NoV, 4.0);
           float gloss = 1.0 - smoothstep(0.25, 0.85, roughnessFactor);
           float edge = smoothstep(0.0, 0.05, min(min(ruv.x, 1.0 - ruv.x), min(ruv.y, 1.0 - ruv.y)));
-          vec3 refl = textureLod(uReflTex, ruv, roughnessFactor * uReflLevels).rgb;
-          outgoingLight += refl * fres * gloss * edge * step(0.0, rp.w) * 0.85;
+          // Weak and well blurred: the image is added on top of a pale floor, where a sharp strong one looks like a mirror.
+          vec3 refl = textureLod(uReflTex, ruv, min(roughnessFactor + 0.3, 1.0) * uReflLevels).rgb;
+          outgoingLight += refl * fres * gloss * edge * step(0.0, rp.w) * 0.35;
         }
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl3${softGrooves ? 's' : ''}`;
+  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl4${softGrooves ? 's' : ''}`;
   material.needsUpdate = true;
   return material;
 }

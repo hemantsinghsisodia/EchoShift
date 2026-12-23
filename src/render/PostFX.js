@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   BlendFunction,
   BloomEffect,
+  BoxBlurPass,
   EffectComposer,
   EffectPass,
   GodRaysEffect,
@@ -149,6 +150,37 @@ class SceneNormalPass extends NormalPass {
   }
 }
 
+/**
+ * SSAO with a small box blur on its buffer. The samples are randomly rotated per pixel and the library does not
+ * smooth them; the speckle was invisible on dark surfaces and reads as dirt on white ones.
+ */
+export class SmoothSSAOEffect extends SSAOEffect {
+  constructor(camera, normalBuffer, options) {
+    super(camera, normalBuffer, options);
+    this.blur = new BoxBlurPass({ kernelSize: 5 });
+    this.blurred = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    this.blurred.texture.name = 'AO.Smoothed';
+    this.uniforms.get('aoBuffer').value = this.blurred.texture;
+  }
+
+  update(renderer, inputBuffer, deltaTime) {
+    super.update(renderer, inputBuffer, deltaTime);
+    this.blur.render(renderer, this.renderTarget, this.blurred);
+  }
+
+  setSize(width, height) {
+    super.setSize(width, height);
+    const { width: w, height: h } = this.renderTarget;
+    this.blur.setSize(w, h);
+    this.blurred.setSize(w, h);
+  }
+
+  initialize(renderer, alpha, frameBufferType) {
+    super.initialize(renderer, alpha, frameBufferType);
+    this.blur.initialize(renderer, alpha, THREE.UnsignedByteType);
+  }
+}
+
 /** Tier `smaaPreset` name -> SMAA quality preset. */
 const SMAA_PRESETS = {
   medium: SMAAPreset.MEDIUM,
@@ -227,7 +259,8 @@ export class PostFX {
 
     this.lens = null;
     if (tier.name !== 'low') {
-      this.lens = new LensEffect({ aberration: tier.filmFx ? 0.005 : 0 });
+      // Small: against white walls a wider split draws red and blue fringes along every panel seam.
+      this.lens = new LensEffect({ aberration: tier.filmFx ? 0.0015 : 0 });
       this.lens.corruptTarget = this.corruptOn ? 1 : 0;
       effects.push(this.lens);
     }
@@ -235,7 +268,7 @@ export class PostFX {
     if (tier.ao !== 'off') {
       const half = tier.ao === 'half';
       effects.push(
-        new SSAOEffect(camera, normalPass.texture, {
+        new SmoothSSAOEffect(camera, normalPass.texture, {
           blendFunction: BlendFunction.MULTIPLY,
           samples: tier.aoSamples ?? (half ? 9 : 13),
           rings: 7,

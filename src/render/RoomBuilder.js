@@ -5,12 +5,12 @@ import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
 import { ceilingPanels, clearOfWalls } from './CeilingPanels.js';
 
-/** Lamp brightness multiplier for the escape chamber. */
-const ESCAPE_LIGHT_GAIN = 1.3;
+/** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
+const ESCAPE_LIGHT_GAIN = 0.55;
 
 /** Ceiling lamps: a neutral white face (HDR) in a slim charcoal frame, and the colour of the light they give. */
 const LAMP_FACE = 0xfffefc;
-const LAMP_GLOW = 1.63;
+const LAMP_GLOW = 1.66;
 const LAMP_LIGHT = 0xfff6ea;
 const FRAME_BORDER = 0.06;
 const FRAME_DEPTH = 0.05;
@@ -191,7 +191,7 @@ export function buildLabGeometry(sim, mats, geos) {
       const p = room.toWorld(L.pos[0], L.pos[1], L.pos[2]);
       const tall = [...room.geometry.walls, ...room.geometry.blocks].filter((b) => b.max[1] > p.y - 1);
       Object.assign(p, clearOfWalls(p.x, p.z, tall, room.bounds));
-      // The escape chamber is the bright surface-light climax: its lamps burn harder than a puzzle room's.
+      // The escape chamber is the bright surface-light climax; the exposure boost in SceneView does that part.
       info.lights.push({ pos: new THREE.Vector3(p.x, p.y, p.z), color: new THREE.Color(L.color ?? LAMP_LIGHT), gain: room.kind === 'escape' ? ESCAPE_LIGHT_GAIN : 1 });
     }
 

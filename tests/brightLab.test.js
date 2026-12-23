@@ -16,6 +16,7 @@ import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/rende
 import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
 import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
+import { SmoothSSAOEffect } from '../src/render/PostFX.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -217,6 +218,21 @@ describe('readable hazards and objectives', () => {
         if (o.isMesh) expect(o.material.blending, obj.constructor.name).not.toBe(THREE.AdditiveBlending);
       });
     }
+  });
+});
+
+describe('ambient occlusion on pale walls', () => {
+  it('shows a smoothed copy of the occlusion, so sampling speckle does not dirty the walls', () => {
+    const ao = new SmoothSSAOEffect(new THREE.PerspectiveCamera(), new THREE.Texture(), { resolutionScale: 0.5 });
+    ao.setSize(800, 600);
+    const targets = [];
+    ao.update({ setRenderTarget: (t) => targets.push(t), render() {}, capabilities: {} }, { texture: null }, 0);
+    const shown = ao.uniforms.get('aoBuffer').value;
+    expect(shown).not.toBe(ao.renderTarget.texture);
+    expect(targets.at(-1).texture).toBe(shown);
+    // The depth-aware upsample addresses texels by the buffer's size, so the copy must match it.
+    expect([targets.at(-1).width, targets.at(-1).height]).toEqual([ao.renderTarget.width, ao.renderTarget.height]);
+    expect(ao.renderTarget.width).toBe(400);
   });
 });
 

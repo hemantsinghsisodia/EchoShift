@@ -51,8 +51,9 @@ export function cloneEchoModel() {
 
 /**
  * Splits the suit's packed vertex colour into the attributes the Echo material reads: `aKind`, `aShade`, `aLine`
- * (distance along a circuit line) and `aRim` (1 on the outer edge of a plate's chamfer). Also adds `aSmooth`, the normal with hard edges smoothed over, and notes where the
- * device's lens sits (`userData.lens`: its middle and radius in the rest pose).
+ * (distance along a circuit line) and `aRim` (1 on the outer edge of a plate's chamfer). Also adds `aSmooth`, the
+ * normal with hard edges smoothed over, and notes where the device's lens sits (`userData.lens`: its middle and radius
+ * in the rest pose).
  */
 export function prepareSuit(geometry) {
   const packed = geometry.getAttribute('color');

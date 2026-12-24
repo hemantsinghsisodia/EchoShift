@@ -22,6 +22,11 @@ const REWIND = 8;
  * colour, so two of them standing in each other resolve per pixel instead of by which is drawn first.
  */
 const PASSES = [['depth', -2], ['outline', -1], ['body', 0]];
+/**
+ * The preview ghost's passes come after every live Echo's colour: its depth, laid down with theirs, would cut away a
+ * live Echo behind it and leave only the faint ghost. They still come before the lasers, glass and light cones.
+ */
+const PREVIEW_PASSES = [['depth', 1], ['outline', 2], ['body', 3]];
 /** A sphere around every pose of the figure, in metres from its feet, for culling and depth sorting. */
 const BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 1.65);
 
@@ -36,6 +41,7 @@ export class EchoView {
     this.quality = opts.quality || 'high';
     this.preview = !!opts.preview;
     this.strength = this.preview ? PREVIEW_STRENGTH : 1;
+    this.passes = this.preview ? PREVIEW_PASSES : PASSES;
     this.look = echoLook(echo.serial);
     this.mats = createEchoMaterials(this.look);
     this.mats.body.uniforms.uStrength.value = this.strength;
@@ -122,7 +128,7 @@ export class EchoView {
     for (const mesh of meshes) {
       // The same sphere for every pass, in the mesh's own space, so a pose never leaves it and the passes sort alike.
       const bounds = BOUNDS.clone().applyMatrix4(fromBody.copy(mesh.matrixWorld).invert().multiply(this.body.matrixWorld));
-      for (const [pass, order] of PASSES) {
+      for (const [pass, order] of this.passes) {
         const layer = pass === 'body' ? mesh : new THREE.SkinnedMesh(mesh.geometry, this.mats[pass]);
         if (layer !== mesh) {
           layer.bind(mesh.skeleton, mesh.bindMatrix);
@@ -194,7 +200,7 @@ export class EchoView {
 
   /** One shape of the procedural body, in all three passes. */
   part(parent, geometry, scale, position) {
-    for (const [pass, order] of PASSES) {
+    for (const [pass, order] of this.passes) {
       const mesh = new THREE.Mesh(geometry, this.mats[pass]);
       mesh.scale.set(...scale);
       mesh.position.set(...position);

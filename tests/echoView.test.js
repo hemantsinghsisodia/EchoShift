@@ -225,6 +225,19 @@ describe('an Echo view with the rig', () => {
     ghost.dispose();
   });
 
+  it('draws the timeline preview after every live Echo, so its depth cannot cut one away', () => {
+    const live = new EchoView(fakeEcho(), geos, {});
+    const ghost = new EchoView(fakeEcho(), geos, { preview: true });
+    const liveBody = skinned(live).find((m) => m.material === live.mats.body);
+    const orders = skinned(ghost).map((m) => m.renderOrder);
+    expect(orders).toHaveLength(3);
+    expect(Math.min(...orders)).toBeGreaterThan(liveBody.renderOrder);
+    // Glass (4), light cones (5) and laser sheets (6) are drawn after it, so those in front of it cover it.
+    expect(Math.max(...orders)).toBeLessThan(4);
+    live.dispose();
+    ghost.dispose();
+  });
+
   it('shows the timeline preview clearly weaker than a live Echo, with no floor glow or motes', () => {
     const live = new EchoView(fakeEcho(), geos, {});
     const ghost = new EchoView(fakeEcho(), geos, { preview: true });

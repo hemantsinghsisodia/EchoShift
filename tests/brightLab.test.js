@@ -18,7 +18,8 @@ import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
 import { SmoothSSAOEffect, aoBlurRow, BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
 import { BloomEffect, SSAOEffect } from 'postprocessing';
-import { bakeLabMap } from '../src/render/LabMap.js';
+import { bakeLabMap, createLabUniforms } from '../src/render/LabMap.js';
+import { GlowMap } from '../src/render/GlowMap.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
 const fragmentOf = (mat, maps) => {
@@ -522,13 +523,21 @@ describe('lasers on pale walls', () => {
     expect(sheet.material.fragmentShader).toContain('0.04');
   });
 
-  it('leaves a sheen on the floor under a beam that goes out with it', () => {
-    for (const laser of [lasers.find(tall), lasers.find((l) => !tall(l))]) {
-      const view = createObjectView(laser, viewCtx());
-      const sheen = view.group.getObjectByName('laserSheen');
-      expect(sheen.material.blending).toBe(THREE.NormalBlending);
-      expect(view.group.position.y + sheen.position.y).toBeCloseTo(0.006, 5);
-      expect(view.beams).toContain(sheen);
+  it('colours the floor under a beam, and stops when the beam goes out', () => {
+    const sim = new Simulation();
+    // The sheet in room 3's doorway and the low beam across room 6, each with no other red light near.
+    for (const laser of [sim.rooms[2].byId.grid, sim.rooms[5].byId.l3]) {
+      const { index } = laser.room;
+      const glow = new GlowMap(sim.rooms, createLabUniforms());
+      const x = (laser.box.min[0] + laser.box.max[0]) / 2;
+      const z = laser.box.max[2] + 0.4;
+      glow.update(index, 0);
+      expect(glow.sample(x, z).r).toBeGreaterThan(0.2);
+      laser.active = false;
+      for (let i = 0; i < 60; i++) glow.update(index, 1 / 60);
+      expect(glow.sample(x, z).r).toBeLessThan(0.01);
+      // The glow map replaces the painted strip the view used to lay on the floor.
+      expect(createObjectView(laser, viewCtx()).group.getObjectByName('laserSheen')).toBeUndefined();
     }
   });
 

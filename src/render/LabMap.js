@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { ceilingPanels, corridorLamp } from './CeilingPanels.js';
+import { createGlowUniforms } from './GlowMap.js';
+import { dataTexture as texture } from './ViewParts.js';
 
 /**
  * A top-down map of the whole lab, baked once when it is built and sampled by the panel shaders. It gives every tier,
@@ -98,13 +100,6 @@ export function bakeLabMap(rooms, corridors, texel = LAB_TEXEL) {
   return { ...map, data, sample };
 }
 
-function texture(data, width, height) {
-  const t = new THREE.DataTexture(data, width, height);
-  t.magFilter = t.minFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  return t;
-}
-
 /** The uniforms every panel material of one lab shares. Empty (no shading, no reflections) until a map is set. */
 export function createLabUniforms() {
   return {
@@ -118,6 +113,8 @@ export function createLabUniforms() {
     uLampGain: { value: 1 },
     /** ...and are off while the planar floor reflection already mirrors the lamps (Ultra). */
     uLampMirror: { value: 1 },
+    /** The coloured light around lasers, plates and nodes. */
+    ...createGlowUniforms(),
   };
 }
 

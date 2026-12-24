@@ -5,6 +5,7 @@ import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
 import { ceilingPanels, clearOfWalls, corridorLamp } from './CeilingPanels.js';
 import { bakeLabMap, useLabMap } from './LabMap.js';
+import { accentColors } from './ViewParts.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -13,12 +14,6 @@ const ESCAPE_LIGHT_GAIN = 0.55;
 const LAMP_LIGHT = 0xfff6ea;
 const FRAME_BORDER = 0.04;
 const FRAME_DEPTH = 0.05;
-
-const ACCENT = {
-  blue: [COLORS.blue, COLORS.purple],
-  purple: [COLORS.purple, COLORS.blue],
-  white: [COLORS.white, COLORS.cyan],
-};
 
 /** Collects boxes and emits a single InstancedMesh (optionally with per-instance HDR colours). */
 class InstanceBatch {
@@ -136,7 +131,7 @@ export function buildLabGeometry(sim, mats, geos) {
   const coneMats = {};
 
   for (const room of sim.rooms) {
-    const [c1, c2] = ACCENT[room.cfg.accent] ?? ACCENT.blue;
+    const [c1, c2] = accentColors(room.cfg.accent);
     const { minX, maxX, minZ, maxZ } = room.bounds;
     const h = room.h;
     const info = { room, lights: [], cones: [], signs: [], hasGlass: room.geometry.glass.length > 0 };

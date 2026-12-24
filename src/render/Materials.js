@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
 import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js';
 import { createLabUniforms } from './LabMap.js';
+import { GLOW_PARS, glowApply, applyGlow } from './GlowMap.js';
 
 /**
  * Adds procedural panel seams (or the baked surface maps) with a little per-panel tint/roughness variation using
@@ -16,6 +17,13 @@ const CORNICE_VERTEX = `
         vLabTop = 0.0;
         #ifdef USE_INSTANCING
           vLabTop = (modelMatrix * instanceMatrix * vec4(0.0, 0.5, 0.0, 1.0)).y;
+        #endif`;
+
+/** The lab's static geometry is instanced, nothing that moves is: see labGlow's `mapped`. */
+const STATIC_VERTEX = `
+        vLabStatic = 0.0;
+        #ifdef USE_INSTANCING
+          vLabStatic = 1.0;
         #endif`;
 
 const PANEL_WORLD = `#include <worldpos_vertex>
@@ -251,8 +259,8 @@ const PANEL_ROLL_OFF = `#include <opaque_fragment>
 
 /**
  * Options: `seamWidth` (m); `trim` 'wall' (skirting, rail, cornice) or 'base' (a bench's charcoal strip); `lab` the lab
- * map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it; `direct`
- * the share of the point lights' light it takes.
+ * map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it (all but the
+ * ceiling also take the coloured glow, see GlowMap); `direct` the share of the point lights' light it takes.
  */
 export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, vary = 0.03, trim = null, lab = null, contact = null, direct = null } = {}) {
   mat.onBeforeCompile = (shader) => {
@@ -261,19 +269,25 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     const highlight = !direct || direct.specular >= FAINT_HIGHLIGHT ? '' : direct.specular > 0 ? '#define LAB_FAINT_HIGHLIGHT' : '#define LAB_NO_HIGHLIGHT';
     // Walls and ceiling: rough, and lit from all around.
     const matte = contact === 'ceiling' || trim === 'wall' ? '#define LAB_MATTE' : '';
-    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
+    const glows = !!lab && (contact === 'floor' || contact === 'upright');
+    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
     if (highlight) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', NO_HIGHLIGHT);
     const paint = `${seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
     if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', PANEL_ROLL_OFF);
+    // Before the lamps' reflection, which the tint must not colour.
+    if (glows) {
+      const hook = `${glowApply('vWPos', 'normalize(vWNorm)', 'vLabStatic > 0.5')}\n        #include <opaque_fragment>`;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', hook);
+    }
     // Ahead of the colour being written out, so it goes through the same ceiling as the rest.
     if (lab && contact === 'floor') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', LAMP_REFLECTION);
     if (lab) Object.assign(shader.uniforms, lab);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', trim === 'wall' ? `${PANEL_VARYINGS}\nvarying float vLabTop;` : PANEL_VARYINGS)
-      .replace('#include <worldpos_vertex>', trim === 'wall' ? PANEL_WORLD + CORNICE_VERTEX : PANEL_WORLD);
+    const varyings = `${PANEL_VARYINGS}${trim === 'wall' ? '\nvarying float vLabTop;' : ''}${glows ? '\nvarying float vLabStatic;' : ''}`;
+    const world = `${PANEL_WORLD}${trim === 'wall' ? CORNICE_VERTEX : ''}${glows ? STATIC_VERTEX : ''}`;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', varyings).replace('#include <worldpos_vertex>', world);
     if (!maps) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform vec2 uPanel;
@@ -399,7 +413,7 @@ ${decl}`)
   };
   mat.customProgramCacheKey = () =>
     `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
-    `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex13' : 'flat6'}`;
+    `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex15' : 'flat8'}`;
   return mat;
 }
 
@@ -565,6 +579,8 @@ export function createMaterials(tier = null) {
     off: glow(0x1a2233, 1),
   };
   setPanelDetail(m, tier);
+  // Posts, plinths and doors stand in the coloured light too.
+  for (const key of ['metal', 'metalDark', 'door']) applyGlow(m[key], lab);
   m.neon.userData.baseColor = m.neon.color.clone();
   m.lamp.userData.baseColor = m.lamp.color.clone();
   m.lab = lab;

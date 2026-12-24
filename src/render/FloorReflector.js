@@ -12,6 +12,13 @@ export const NO_REFLECTION_LAYER = 1;
 export const REFLECTION_SCALE = 0.5;
 /** Mip levels the shader may blur through (rough floors read blurrier mips). */
 const BLUR_LEVELS = 4.5;
+/**
+ * How the floor shows the mirror image, live in `uniforms.uReflLook` as (neutral, colour, stretch, mip). `neutral`
+ * scales the white and grey part of the image and `colour` what is left over, so lamps and pale walls stay soft while
+ * lasers and strips read clearly. `stretch` spaces the five vertical taps (image heights per unit of roughness) and
+ * `mip` scales how blurred each tap is: too little and the taps show as copies.
+ */
+export const REFLECTION_LOOK = { neutral: 0.4, colour: 1.6, stretch: 0.05, mip: 1.1 };
 const CLIP_BIAS = 0.003;
 
 /** 1x1 black texture bound while the reflection is off, so the floor shader never needs a recompile. */
@@ -52,6 +59,9 @@ export class FloorReflector {
       uReflMat: { value: new THREE.Matrix4() },
       uReflOn: { value: 0 },
       uReflLevels: { value: BLUR_LEVELS },
+      uReflLook: {
+        value: new THREE.Vector4(REFLECTION_LOOK.neutral, REFLECTION_LOOK.colour, REFLECTION_LOOK.stretch, REFLECTION_LOOK.mip),
+      },
     };
     this.size = { width: 0, height: 0 };
     this.pos = new THREE.Vector3();
@@ -187,7 +197,8 @@ export function applyFloorReflection(material, reflector, { softGrooves = true }
         uniform sampler2D uReflTex;
         uniform mat4 uReflMat;
         uniform float uReflOn;
-        uniform float uReflLevels;`,
+        uniform float uReflLevels;
+        uniform vec4 uReflLook;`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -201,15 +212,27 @@ export function applyFloorReflection(material, reflector, { softGrooves = true }
           float fres = 0.1 + 0.9 * pow(1.0 - NoV, 4.0);
           float gloss = 1.0 - smoothstep(0.25, 0.85, roughnessFactor);
           float edge = smoothstep(0.0, 0.05, min(min(ruv.x, 1.0 - ruv.x), min(ruv.y, 1.0 - ruv.y)));
-          // Weak and well blurred: the image is added on top of a pale floor, where a sharp strong one looks like a mirror.
-          // Capped: the lamp faces are far brighter than anything else and would burn white slabs into the floor.
-          vec3 refl = min(textureLod(uReflTex, ruv, min(roughnessFactor + 0.3, 1.0) * uReflLevels).rgb, vec3(1.2));
-          outgoingLight += refl * fres * gloss * edge * step(0.0, rp.w) * 0.22;
+          // A polished floor draws what stands on it out into a long soft streak: five taps up and down the image, further
+          // apart and blurrier the rougher the floor.
+          float lod = min(roughnessFactor + 0.3, 1.0) * uReflLevels * uReflLook.w;
+          float tapStep = uReflLook.z * roughnessFactor;
+          const float TAP_WEIGHT[5] = float[5](0.06, 0.24, 0.4, 0.24, 0.06);
+          float pale = 0.0;
+          vec3 hued = vec3(0.0);
+          for (int i = 0; i < 5; i++) {
+            vec3 c = textureLod(uReflTex, ruv + vec2(0.0, float(i - 2) * tapStep), lod).rgb;
+            // The white in a tap and the colour over it are capped apart: the lamp faces are far brighter than anything
+            // else and would burn white slabs into the floor.
+            float w = min(c.r, min(c.g, c.b));
+            pale += min(w, 0.9) * TAP_WEIGHT[i];
+            hued += min(c - w, vec3(2.5)) * TAP_WEIGHT[i];
+          }
+          outgoingLight += (pale * uReflLook.x + hued * uReflLook.y) * fres * gloss * edge * step(0.0, rp.w);
         }
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl6${softGrooves ? 's' : ''}`;
+  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl7${softGrooves ? 's' : ''}`;
   material.needsUpdate = true;
   return material;
 }

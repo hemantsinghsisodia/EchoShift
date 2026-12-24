@@ -69,6 +69,9 @@ export class FurnaceView {
 /** How fast the kit node's split ring turns (rad/s): locked, ready, charged. */
 const RING_SPEED = { blue: 0.2, amber: 0.45, green: 1.7 };
 
+/** Which state colour a node shows: locked, ready to charge, charged. */
+export const nodeColour = (node) => (node.activated ? 'green' : node.enabled ? 'amber' : 'blue');
+
 export class NodeView {
   constructor(obj, ctx) {
     const { mats, geos, coneAmber, coneGreen, energy } = ctx;
@@ -127,7 +130,7 @@ export class NodeView {
 
   update(time, alpha, dt = 0) {
     const o = this.obj;
-    const colour = o.activated ? 'green' : o.enabled ? 'amber' : 'blue';
+    const colour = nodeColour(o);
     for (const m of this.glowParts) m.material = this.mats[colour];
     this.core.material = this.energy[colour][this.coreKind];
     if (this.kit) {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { FloorReflector, REFLECTION_SCALE, applyFloorReflection, reflectionSize } from '../src/render/FloorReflector.js';
+import { FloorReflector, REFLECTION_SCALE, REFLECTION_LOOK, applyFloorReflection, reflectionSize } from '../src/render/FloorReflector.js';
 import { createMaterials } from '../src/render/Materials.js';
 import { TIERS } from '../src/render/Quality.js';
 import { GROOVE_SOFT_PX, GROOVE_SHARP_PX } from '../src/render/LineWiden.js';
@@ -125,6 +125,42 @@ describe('floor reflection shader patch', () => {
     expect(hook).toBeGreaterThan(0);
     expect(hook).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
     expect(mats.floor.customProgramCacheKey()).toContain('floorRefl');
+  });
+
+  it('streaks the mirror image up and down, soft where it is pale and strong where it is coloured', () => {
+    const mats = createMaterials(TIERS.ultra);
+    const fr = new FloorReflector();
+    applyFloorReflection(mats.floor, fr);
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mats.floor.onBeforeCompile(shader, null);
+    const src = shader.fragmentShader;
+
+    // One vector to tune the look by, live.
+    expect(shader.uniforms.uReflLook).toBe(fr.uniforms.uReflLook);
+    const { neutral, colour, stretch, mip } = REFLECTION_LOOK;
+    expect(fr.uniforms.uReflLook.value.toArray()).toEqual([neutral, colour, stretch, mip]);
+    expect([neutral, colour]).toEqual([0.4, 1.6]);
+    expect(src).toContain('uniform vec4 uReflLook;');
+
+    // Glow on the floor, then the lamps' reflection, then the mirror, then the output and its roll-off.
+    const order = ['labGlow(vWPos', 'labLamp +=', 'textureLod(uReflTex', '#include <opaque_fragment>', 'labPeak'].map((s) => src.indexOf(s));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+
+    const patch = src.slice(src.indexOf('if (uReflOn > 0.5)'), order[3]);
+    // Five taps in a column, the neutral and the coloured part of each capped on their own.
+    expect(patch).toContain('float[5](');
+    expect(patch).toContain('vec2(0.0, float(i - 2) * ');
+    expect(patch).toContain('min(w, 0.9)');
+    expect(patch).toContain('vec3(2.5)');
+    expect(patch).toContain('* uReflLook.x + ');
+    expect(patch).toContain('* uReflLook.y');
+    expect(patch).not.toContain('0.22');
+    for (const kept of ['fres * gloss * edge', 'labReflTilt', 'step(0.0, rp.w)']) expect(patch).toContain(kept);
   });
 
   it('fades panel grooves toward flat as they narrow, for lighting and for the mirror distortion', () => {

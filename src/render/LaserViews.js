@@ -124,24 +124,6 @@ const laserBeamMaterial = (halo) =>
     `,
   });
 
-/** The red glow a beam leaves on the polished floor under it. `alongX` picks which way across the strip is. */
-const laserSheenMaterial = (alongX) =>
-  laserShader({
-    uniforms: redUniforms({ uAlongX: { value: alongX ? 1 : 0 } }),
-    vertexShader: UV_VERTEX,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uAlongX;
-      varying vec2 vUv;
-      void main() {
-        float across = (uAlongX > 0.5 ? vUv.y : vUv.x) - 0.5;
-        float along = uAlongX > 0.5 ? vUv.x : vUv.y;
-        float end = smoothstep(0.0, 0.05, along) * (1.0 - smoothstep(0.95, 1.0, along));
-        gl_FragColor = vec4(uColor, 0.15 * exp(-pow(across / 0.24, 2.0)) * end);
-      }
-    `,
-  });
-
 /**
  * The floor under a laser that fills a volume: a hatched, outlined rectangle over every spot where a player is hit,
  * which is the box widened by their radius, corners rounded to match. It stays, dimmer, while the laser is off.
@@ -177,8 +159,6 @@ const laserAreaMaterial = (width, depth) =>
     `,
   });
 
-/** Width of that sheen (m). */
-const SHEEN_WIDTH = 1.1;
 /** The thin beam's halo diameter (m). */
 const HALO_WIDTH = 0.09;
 /** Half the depth along the sheet of the kit's two posts: the frame post, and the foot of the low one. */
@@ -309,16 +289,6 @@ export class LaserView {
     return object;
   }
 
-  addSheen(geos, length, offset) {
-    if (this.obj.box.min[1] >= 0.5) return;
-    const alongX = this.alongX;
-    const sheen = mesh(geos.plane, this.own(laserSheenMaterial(alongX)), alongX ? length : SHEEN_WIDTH, alongX ? SHEEN_WIDTH : length, 1);
-    sheen.name = 'laserSheen';
-    sheen.rotation.x = -Math.PI / 2;
-    sheen.position.set(alongX ? offset : 0, 0.006 - this.centre[1], alongX ? 0 : offset);
-    this.add(sheen, { beam: true, order: 4 });
-  }
-
   buildSheet(geos) {
     const [sx, sy, sz] = this.size;
     const len = this.alongX ? sx : sz;
@@ -328,7 +298,6 @@ export class LaserView {
     if (!this.alongX) sheet.rotation.y = halo.rotation.y = Math.PI / 2;
     this.add(sheet, { beam: true, order: 6 });
     this.add(halo, { beam: true, order: 5 });
-    this.addSheen(geos, len, 0);
   }
 
   /** The grid on all four sides of the box, and the deadly area marked on the floor under it. */
@@ -405,7 +374,6 @@ export class LaserView {
       m.position.set(this.alongX ? middle : 0, 0, this.alongX ? 0 : middle);
       this.add(m, { beam: true });
     }
-    this.addSheen(geos, length, middle);
   }
 
   /** Posts and headers from the kit, as one solid mesh, and everything that glows on them as one more. */

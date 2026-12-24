@@ -501,6 +501,11 @@ describe('swapping in the kit during play', () => {
     expect(node.view.core.material.uniforms.uColor.value.getHex()).toBe(COLORS.green);
     // The kit's reflections follow the lab's power.
     expect(bound).toHaveLength(1);
+    // Its parts take the coloured light around them.
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+    bound[0].onBeforeCompile(shader, null);
+    expect(shader.uniforms.uGlowMap).toBe(ctx.mats.lab.uGlowMap);
+    expect(shader.fragmentShader).toContain('labGlow(');
     // The node's light shaft that lights the dust is the new view's.
     expect(view.dustCones).toContain(node.view.coneGreen);
     // A second file, or none, changes nothing.

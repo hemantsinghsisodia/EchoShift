@@ -73,7 +73,11 @@ export class EndingFX {
         lamp.color.lerp(this.neonRed.clone().multiplyScalar(1.6 * pulse), emergency);
       }
     }
-    if (this.mats.lab) this.mats.lab.uLampGain.value = power * (1 - emergency);
+    if (this.mats.lab) {
+      this.mats.lab.uLampGain.value = power * (1 - emergency);
+      // The coloured glow keeps a trace in the blackout, like the strips and energy cores that throw it.
+      this.mats.lab.uGlowLook.value.z = Math.max(0.3, power);
+    }
     // In a bright lab the reflections and the fog would light the blackout on their own: both follow the power.
     this.labEnv?.setPower(Math.max(0.02, power) * (1 - 0.6 * emergency));
     this.scene.fog.color.copy(this.fogBase).multiplyScalar(power).lerp(this.fogRed, emergency);

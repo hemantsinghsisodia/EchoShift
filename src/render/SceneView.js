@@ -11,6 +11,7 @@ import { createObjectView, createWireView, createNodeConeMaterials } from './Obj
 import { createEnergyMaterials, energyShared } from './EnergyMaterials.js';
 import { applyFloorReflection } from './FloorReflector.js';
 import { setLabRooms } from './LabMap.js';
+import { GlowMap, applyGlow } from './GlowMap.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
 import { buildTrim } from './RoomTrim.js';
@@ -60,6 +61,7 @@ export class SceneView {
     this.lab = buildLabGeometry(sim, this.mats, this.geos);
     this.mats.lab.uLampMirror.value = renderer.tier.planarFloor ? 0 : 1;
     this.scene.add(this.lab.group);
+    this.glowMap = new GlowMap(sim.rooms, this.mats.lab);
     this.lightRig = new LightRig(this.scene, renderer.tier);
     const nodeCones = createNodeConeMaterials();
     this.particles = new Particles(this.scene, renderer.pixelRatio);
@@ -92,6 +94,7 @@ export class SceneView {
         hunterView = new HunterView(room.hunter, ctx, { doors: [...room.doors, ...(before?.doors ?? [])] });
         // Its reflections fail with the lab's power, like every other surface's.
         renderer.labEnv.bind([hunterView.material]);
+        applyGlow(hunterView.material, this.mats.lab);
         hunterView.applyTier(renderer.tier);
         g.add(hunterView.group);
       }
@@ -269,6 +272,7 @@ export class SceneView {
     // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
     this.renderer.labEnv.bind([kitMaterial]);
     const ctx = { ...this.viewCtx, kit, kitMaterial };
+    applyGlow(kitMaterial, ctx.mats.lab);
     this.sim.rooms.forEach((room, i) => {
       for (const obj of room.objects) {
         const old = obj.view;
@@ -362,6 +366,7 @@ export class SceneView {
     energyShared.uTime.value = time;
     this.particles.setCones(this.dustCones);
     this.particles.update(dt, time);
+    this.glowMap.update(cur, dt);
     const ending = this.sim.state === 'ending' || this.sim.state === 'escaped';
     this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null, this.sim.room.kind === 'escape');
     // God rays die with the lab's power (the reactor's rays go out as the lights fail).
@@ -399,6 +404,7 @@ export class SceneView {
     if (this.visibleRoom >= 0) decor.showRooms(this.visibleRoom);
     // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
     this.renderer.labEnv.bind([decor.material]);
+    applyGlow(decor.material, this.mats.lab);
   }
 
   setTimelinePreview(echo, trackTick) {

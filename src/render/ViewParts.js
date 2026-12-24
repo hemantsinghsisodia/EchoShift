@@ -1,5 +1,23 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { COLORS } from '../core/config.js';
+
+const ACCENT = {
+  blue: [COLORS.blue, COLORS.purple],
+  purple: [COLORS.purple, COLORS.blue],
+  white: [COLORS.white, COLORS.cyan],
+};
+
+/** A room's accent colours: the first for its sign, the second for the lit edges of its benches and ledges. */
+export const accentColors = (accent) => ACCENT[accent] ?? ACCENT.blue;
+
+/** An RGBA8 texture of bytes, read with linear filtering. */
+export function dataTexture(data, width, height) {
+  const t = new THREE.DataTexture(data, width, height);
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
 
 /** A mesh of a shared geometry, scaled to size. */
 export const mesh = (geo, mat, sx = 1, sy = 1, sz = 1) => {

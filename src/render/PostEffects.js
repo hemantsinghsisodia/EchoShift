@@ -44,7 +44,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 }`;
 
 /**
- * Radial chromatic aberration (High+) and the corruption glitch: scanlines, RGB split and
+ * Optional radial chromatic aberration (no tier uses it) and the corruption glitch: scanlines, RGB split and
  * horizontal slice jitter. `corrupt` eases toward `corruptTarget` so a trigger ramps in and out.
  * Convolution effect, so EffectPass sorts it first and it samples the raw scene buffer.
  */

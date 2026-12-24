@@ -33,14 +33,15 @@ export const TONE_KEEP = 0.8;
  * Saturated neon has a low luminance (a pure blue or red at HDR 2.0 is only ~0.4) and would never
  * clear the threshold, so lasers, plates and the trims did not glow at all; max-channel makes
  * every hue bloom evenly. The threshold sits above the brightest lit surface. The ceiling lamps' faces
- * are far above it but are skipped (zero alpha): they cover a large part of the screen, and if they
+ * are above it too but are skipped (zero alpha): they cover a large part of the screen, and if they
  * bloomed the whole frame would haze over and lose their slim frames.
  */
 export const BLOOM_THRESHOLD = 1.7;
 export function useValueThreshold(bloom) {
   const material = bloom.luminanceMaterial;
-  // Zero alpha marks a surface that must not bloom (the ceiling lamps, see createMaterials).
-  material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b))*step(0.5,texel.a);');
+  // Zero alpha marks a surface that must not bloom (the ceiling lamps, see createMaterials). The cut is just under 1
+  // because MSAA leaves a partly covered lamp-edge pixel with an alpha in between, which would glow as a halo.
+  material.fragmentShader = material.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=max(texel.r,max(texel.g,texel.b))*step(0.99,texel.a);');
   material.needsUpdate = true;
 }
 
@@ -49,6 +50,7 @@ export function useValueThreshold(bloom) {
  * ~1.1 ms of pure bandwidth (half-float in and out) on an integrated GPU. The shader thresholds each of the four
  * full-resolution texels a half-resolution pixel covers and then averages them, so a 1-2 px bright line keeps
  * its energy exactly as it did when the threshold ran at full resolution and the mip chain averaged it down.
+ * The alpha cut is the one in useValueThreshold.
  */
 export function useHalfResLuminance(bloom) {
   const pass = bloom.luminancePass;
@@ -59,7 +61,7 @@ export function useHalfResLuminance(bloom) {
     material.fragmentShader.slice(0, start) +
     `uniform vec2 uTexel;
 varying vec2 vUv;
-vec4 lumaTap(vec2 uv){vec4 t=texture2D(inputBuffer,uv);float l=max(t.r,max(t.g,t.b))*step(0.5,t.a);return t*smoothstep(threshold,threshold+smoothing,l);}
+vec4 lumaTap(vec2 uv){vec4 t=texture2D(inputBuffer,uv);float l=max(t.r,max(t.g,t.b))*step(0.99,t.a);return t*smoothstep(threshold,threshold+smoothing,l);}
 void main(){vec2 o=uTexel*0.5;gl_FragColor=(lumaTap(vUv+vec2(-o.x,-o.y))+lumaTap(vUv+vec2(o.x,-o.y))+lumaTap(vUv+vec2(-o.x,o.y))+lumaTap(vUv+vec2(o.x,o.y)))*0.25;}`;
   material.uniforms.uTexel = { value: new THREE.Vector2(1, 1) };
   material.needsUpdate = true;
@@ -88,6 +90,18 @@ vec3 edgeSample(vec2 uv){vec3 c=max(texture2D(inputBuffer,uv).rgb,0.0);return mi
   );
   material.needsUpdate = true;
   return true;
+}
+
+/**
+ * MSAA for the scene buffer only (`composer.inputBuffer`, which RenderPass draws into). The composer's setter
+ * multisamples both of its buffers, but the other one only takes fullscreen passes, where samples are pure cost.
+ */
+export function multisampleSceneOnly(composer, samples) {
+  composer.multisampling = samples;
+  const output = composer.outputBuffer;
+  if (output.samples === 0) return;
+  output.samples = 0;
+  output.dispose(); // three allocates it again, single-sampled, at its next use
 }
 
 /** Seconds-scale smoothing for the room accent tint: ~98% of the way after one second. */
@@ -152,28 +166,121 @@ export class SceneNormalPass extends NormalPass {
 }
 
 /**
- * A 4x4 box blur in one pass. Each of its four taps lands on the corner between four texels, so the linear filter
- * averages those for free: a third of the fetches of a two-pass blur, and one pass fewer.
+ * Depth tolerance of the two ambient-occlusion filters in view metres: a texel this far off the surface of the pixel
+ * counts half. The surface's own depth change from one AO texel to the next is added to it.
  */
-const aoBlurMaterial = () =>
+const AO_TOLERANCE = 0.004;
+const AO_TOLERANCE_PER_M = 0.004;
+
+/**
+ * GLSL mirror of one pass of aoBlurMaterial, for the tests. `ao` and `q` are five occlusions and depths in a row; the
+ * depths are linear on screen across a flat surface (depth-buffer values, or 1/z), and `metresPerUnit` turns their
+ * differences into metres (negative for 1/z, which falls with distance).
+ */
+export function aoBlurRow(ao, q, metresPerUnit, depth) {
+  const [a, b, c, d] = [q[1] - q[0], q[2] - q[1], q[3] - q[2], q[4] - q[3]];
+  const metres = (units) => Math.abs(units * metresPerUnit);
+  const base = AO_TOLERANCE + AO_TOLERANCE_PER_M * depth;
+  const narrowTolerance = base + metres(Math.min(Math.abs(a), Math.abs(d)));
+  const level = metres(b) < narrowTolerance && metres(c) < narrowTolerance;
+  if (!level && metres(b - a) >= narrowTolerance && metres(d - c) >= narrowTolerance) return 0;
+  const g = Math.abs(b) < Math.abs(c) ? b : c;
+  const tolerance = base + metres(g);
+  let sum = 0;
+  let total = 0;
+  q.forEach((v, i) => {
+    const w = (i === 0 || i === 4 ? 1 : 2) / (1 + (metres(v - q[2] - g * (i - 2)) / tolerance) ** 4);
+    sum += w * ao[i];
+    total += w;
+  });
+  return sum / total;
+}
+
+/**
+ * One half of the AO blur: 5 taps along rows (the first pass), then along columns, weighted by how close each tap is to
+ * the plane through the centre. It writes occlusion, view depth and the surface's depth change per texel.
+ */
+const aoBlurMaterial = (rows) =>
   new THREE.ShaderMaterial({
     name: 'AOBlurMaterial',
-    uniforms: { inputBuffer: new THREE.Uniform(null), texel: new THREE.Uniform(new THREE.Vector2()) },
+    defines: {
+      AO_TOLERANCE: AO_TOLERANCE.toFixed(4),
+      AO_TOLERANCE_PER_M: AO_TOLERANCE_PER_M.toFixed(4),
+      ...(rows && { AO_ROWS: '1' }),
+    },
+    uniforms: {
+      inputBuffer: new THREE.Uniform(null),
+      normalDepthBuffer: new THREE.Uniform(null),
+      cameraNearFar: new THREE.Uniform(new THREE.Vector2()),
+    },
     vertexShader: /* glsl */ `
-      varying vec2 vUv;
       void main() {
-        vUv = position.xy * 0.5 + 0.5;
         gl_Position = vec4(position.xy, 1.0, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D inputBuffer;
-      uniform vec2 texel;
-      varying vec2 vUv;
+      uniform highp sampler2D inputBuffer;
+      #ifdef AO_ROWS
+      uniform highp sampler2D normalDepthBuffer;
+      uniform vec2 cameraNearFar;
+      #define AO_STEP ivec2(1, 0)
+      #else
+      #define AO_STEP ivec2(0, 1)
+      #endif
       void main() {
-        gl_FragColor = 0.25 * (
-          texture2D(inputBuffer, vUv + texel * vec2(-1.5, -1.5)) + texture2D(inputBuffer, vUv + texel * vec2(0.5, -1.5)) +
-          texture2D(inputBuffer, vUv + texel * vec2(-1.5, 0.5)) + texture2D(inputBuffer, vUv + texel * vec2(0.5, 0.5)));
+        ivec2 here = ivec2(gl_FragCoord.xy);
+        ivec2 last = textureSize(inputBuffer, 0) - 1;
+        float ao[5];
+        float q[5]; // linear on screen across a flat surface: the depth-buffer value, or 1/z
+        float z = 0.0;
+        float otherSlope = 0.0;
+        for (int i = 0; i < 5; ++i) {
+          ivec2 at = clamp(here + (i - 2) * AO_STEP, ivec2(0), last);
+          vec4 texel = texelFetch(inputBuffer, at, 0);
+          ao[i] = texel.r;
+      #ifdef AO_ROWS
+          q[i] = texelFetch(normalDepthBuffer, at, 0).a;
+      #else
+          q[i] = 1.0 / texel.g;
+          if (i == 2) {
+            z = texel.g;
+            otherSlope = texel.b;
+          }
+      #endif
+        }
+      #ifdef AO_ROWS
+        float near = cameraNearFar.x;
+        float far = cameraNearFar.y;
+        z = near * far / (far - q[2] * (far - near));
+        float metres = z * z * (far - near) / (near * far);
+      #else
+        float metres = -z * z;
+      #endif
+        float a = q[1] - q[0];
+        float b = q[2] - q[1];
+        float c = q[3] - q[2];
+        float d = q[4] - q[3];
+        float base = AO_TOLERANCE + AO_TOLERANCE_PER_M * z;
+        // A surface narrower than about two texels (a slot between two parts, a thin bar) has no neighbours of its own
+        // to smooth it, and its samples come out as dashes: leave it unoccluded. It is one when the neighbours are not
+        // level with the centre and neither side's own step leads to it (a corner's does).
+        float narrowTolerance = base + min(abs(a), abs(d)) * abs(metres);
+        bool level = max(abs(b), abs(c)) * abs(metres) < narrowTolerance;
+        float wide = level || min(abs(b - a), abs(d - c)) * abs(metres) < narrowTolerance ? 1.0 : 0.0;
+        // The smaller step is the one that stays on this surface.
+        float g = abs(b) < abs(c) ? b : c;
+        float slope = abs(g * metres);
+        float tolerance = base + slope;
+        float sum = 0.0;
+        float total = 0.0;
+        for (int i = 0; i < 5; ++i) {
+          float x = (q[i] - q[2] - g * float(i - 2)) * metres / tolerance;
+          x *= x;
+          float w = (i == 0 || i == 4 ? 1.0 : 2.0) / (1.0 + x * x);
+          sum += w * ao[i];
+          total += w;
+        }
+        gl_FragColor = vec4(sum / total * wide, z, max(slope * wide, otherSlope), 1.0);
       }
     `,
     blending: THREE.NoBlending,
@@ -183,33 +290,121 @@ const aoBlurMaterial = () =>
   });
 
 /**
- * SSAO with a small box blur on its buffer. The samples are randomly rotated per pixel and the library does not
- * smooth them; the speckle was invisible on dark surfaces and reads as dirt on white ones.
+ * The library's upsampling picks one half-resolution texel, which draws 2 px blocks along silhouettes. This blends the
+ * four AO texels around the pixel: bilinear weight times how well each one's depth matches the pixel's own. The small
+ * constant lets the closest depth win when none of them matches.
+ */
+const AO_UPSAMPLE = /* glsl */ `
+#if defined(DEPTH_AWARE_UPSAMPLING) && defined(NORMAL_DEPTH)
+vec2 z = vec2(-getViewZ(depth));
+#ifdef AO_CENTRE_DEPTH
+// MSAA resolves depth from an off-centre sample, the pre-pass takes the pixel centre. Where the two see different
+// surfaces the pixel is split between them: it gets half of each one's occlusion.
+z.y = -getViewZ(texture2D(aoCentreDepth, uv).r);
+#endif
+ivec2 last = textureSize(aoBuffer, 0) - 1;
+vec2 pos = uv * vec2(last + 1) - 0.5;
+ivec2 base = ivec2(floor(pos));
+vec2 f = fract(pos);
+vec2 sum = vec2(0.0);
+vec2 total = vec2(0.0);
+for (int i = 0; i < 4; ++i) {
+  ivec2 o = ivec2(i & 1, i >> 1);
+  vec4 t = texelFetch(aoBuffer, clamp(base + o, ivec2(0), last), 0);
+  vec2 x = (t.g - z) / (${AO_TOLERANCE.toFixed(4)} + ${AO_TOLERANCE_PER_M.toFixed(4)} * z + t.b);
+  x *= x;
+  vec2 b = mix(1.0 - f, f, vec2(o));
+  vec2 w = (b.x * b.y + 0.0001) / (1.0 + x * x);
+  sum += w * t.r;
+  total += w;
+}
+float ao = dot(sum / total, vec2(0.5));
+#else
+float ao = texture2D(aoBuffer, uv).r;
+#endif
+`;
+
+/**
+ * The library's half-resolution depth keeps the most typical sample of each 2x2 block, so a background slot that fills
+ * less than half a block is missing from it in places, and the pixels there have no occlusion of their own to take.
+ * Keep the farthest sample instead, which covers every slot along its whole length. False if the shader has changed.
+ */
+function useFarthestDepth(material) {
+  const pick = 'int index=findBestDepth(d);';
+  if (!material.fragmentShader.includes(pick)) return false;
+  material.fragmentShader = material.fragmentShader.replace(pick, 'int index=0;for(int i=1;i<4;++i){if(d[i]>d[index])index=i;}');
+  material.needsUpdate = true;
+  return true;
+}
+
+/** Swap AO_UPSAMPLE into the library's effect shader; the rest of it stays. False if that shader has changed. */
+function useDepthAwareUpsample(effect) {
+  const shader = effect.getFragmentShader();
+  const from = shader.indexOf('float aoLinear=texture2D(aoBuffer,uv).r;');
+  const to = shader.indexOf('float l=luminance(inputColor.rgb);');
+  const sampler = 'uniform lowp sampler2D aoBuffer;';
+  if (from < 0 || to < from || !shader.includes(sampler)) return false;
+  // Not lowp: the buffer now holds view depth as well.
+  const samplers = 'uniform mediump sampler2D aoBuffer;\n#ifdef AO_CENTRE_DEPTH\nuniform highp sampler2D aoCentreDepth;\n#endif\n';
+  effect.setFragmentShader((shader.slice(0, from) + AO_UPSAMPLE + shader.slice(to)).replace(sampler, samplers));
+  return true;
+}
+
+/**
+ * SSAO smoothed and upsampled by depth. The samples are randomly rotated per pixel and the library does not smooth
+ * them; the speckle was invisible on dark surfaces and reads as dirt on white ones. A filter blind to depth smears an
+ * unshaded foreground onto the shaded wall behind it (a ragged light rim), so both filters compare depths.
+ *
+ * `options.centreDepth` is a full-resolution depth texture sampled at pixel centres, for MSAA: the resolved depth alone
+ * speckles every silhouette with the wrong side's occlusion.
  */
 export class SmoothSSAOEffect extends SSAOEffect {
   constructor(camera, normalBuffer, options) {
     super(camera, normalBuffer, options);
-    this.blur = new ShaderPass(aoBlurMaterial());
-    this.blurred = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    this.blurRows = new ShaderPass(aoBlurMaterial(true));
+    this.blurColumns = new ShaderPass(aoBlurMaterial(false));
+    const target = () =>
+      new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+    this.rows = target();
+    this.blurred = target();
     this.blurred.texture.name = 'AO.Smoothed';
     this.uniforms.get('aoBuffer').value = this.blurred.texture;
+    if (options.centreDepth) {
+      this.defines.set('AO_CENTRE_DEPTH', '1');
+      this.uniforms.set('aoCentreDepth', new THREE.Uniform(options.centreDepth));
+    }
+    useDepthAwareUpsample(this);
+    if (options.resolutionScale < 1) useFarthestDepth(this.depthDownsamplingPass.fullscreenMaterial);
+  }
+
+  set mainCamera(value) {
+    super.mainCamera = value;
+    this.copyBlurCamera();
+  }
+
+  copyBlurCamera() {
+    this.blurRows.fullscreenMaterial.uniforms.cameraNearFar.value.set(this.camera.near, this.camera.far);
   }
 
   update(renderer, inputBuffer, deltaTime) {
     super.update(renderer, inputBuffer, deltaTime);
-    this.blur.render(renderer, this.renderTarget, this.blurred);
+    this.blurRows.render(renderer, this.renderTarget, this.rows);
+    this.blurColumns.render(renderer, this.rows, this.blurred);
   }
 
   setSize(width, height) {
     super.setSize(width, height);
     const { width: w, height: h } = this.renderTarget;
-    this.blur.fullscreenMaterial.uniforms.texel.value.set(1 / w, 1 / h);
+    this.rows.setSize(w, h);
     this.blurred.setSize(w, h);
+    this.copyBlurCamera();
   }
 
   initialize(renderer, alpha, frameBufferType) {
     super.initialize(renderer, alpha, frameBufferType);
-    this.blur.initialize(renderer, alpha, THREE.UnsignedByteType);
+    // The half-resolution normal + depth texture only exists from here on.
+    this.blurRows.fullscreenMaterial.uniforms.normalDepthBuffer.value = this.uniforms.get('normalDepthBuffer').value;
+    for (const pass of [this.blurRows, this.blurColumns]) pass.initialize(renderer, alpha, THREE.HalfFloatType);
   }
 }
 
@@ -275,7 +470,7 @@ export class PostFX {
     const tier = this.tier;
     const { composer, scene, camera } = this;
     this.disposePasses();
-    composer.multisampling = tier.msaaSamples;
+    multisampleSceneOnly(composer, tier.msaaSamples);
 
     // The depth pre-pass comes first so light cones drawn by the RenderPass can sample it.
     let normalPass = null;
@@ -291,8 +486,9 @@ export class PostFX {
 
     this.lens = null;
     if (tier.name !== 'low') {
-      // Small: against white walls a wider split draws red and blue fringes along every panel seam.
-      this.lens = new LensEffect({ aberration: tier.filmFx ? 0.0015 : 0 });
+      // No constant chromatic aberration: it runs before SMAA and splits every lamp and seam edge into hard red and
+      // blue 1 px steps that SMAA cannot smooth.
+      this.lens = new LensEffect();
       this.lens.corruptTarget = this.corruptOn ? 1 : 0;
       effects.push(this.lens);
     }
@@ -318,6 +514,8 @@ export class PostFX {
           resolutionScale: half ? 0.5 : 1,
           // At full resolution the AO buffer matches the depth buffer, so the depth-aware upsample is pure overhead.
           depthAwareUpsampling: half,
+          // Ultra's pre-pass is full size and, unlike the composer's resolved depth, taken at pixel centres.
+          centreDepth: tier.fullResDepth ? normalPass.depthTexture : null,
         }),
       );
     }

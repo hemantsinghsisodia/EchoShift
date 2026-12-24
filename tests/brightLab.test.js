@@ -16,8 +16,8 @@ import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/rende
 import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
 import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
-import { SmoothSSAOEffect, BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
-import { BloomEffect } from 'postprocessing';
+import { SmoothSSAOEffect, aoBlurRow, BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
+import { BloomEffect, SSAOEffect } from 'postprocessing';
 import { bakeLabMap } from '../src/render/LabMap.js';
 
 /** The fragment shader a material would compile, with or without surface maps. */
@@ -268,6 +268,110 @@ describe('ambient occlusion on pale walls', () => {
     expect([targets.at(-1).width, targets.at(-1).height]).toEqual([ao.renderTarget.width, ao.renderTarget.height]);
     expect(ao.renderTarget.width).toBe(400);
   });
+
+  // The library only asks for the float-target extensions.
+  const renderer = { getContext: () => ({ getExtension: () => true }) };
+  const gameCamera = () => new THREE.PerspectiveCamera(75, 2, 0.05, 160);
+
+  it('smooths by depth, and keeps each texel its view depth beside its occlusion', () => {
+    const camera = gameCamera();
+    const ao = new SmoothSSAOEffect(camera, new THREE.Texture(), { resolutionScale: 0.5 });
+    ao.setSize(800, 600);
+    ao.initialize(renderer, false, THREE.HalfFloatType);
+
+    const shown = ao.uniforms.get('aoBuffer').value;
+    expect(shown.type).toBe(THREE.HalfFloatType);
+    expect([shown.minFilter, shown.magFilter]).toEqual([THREE.NearestFilter, THREE.NearestFilter]);
+    const depth = ao.uniforms.get('normalDepthBuffer').value;
+    expect(depth).toBeTruthy();
+    const { uniforms } = ao.blurRows.fullscreenMaterial;
+    expect(uniforms.normalDepthBuffer.value).toBe(depth);
+    expect(uniforms.cameraNearFar.value.toArray()).toEqual([0.05, 160]);
+    ao.mainCamera = new THREE.PerspectiveCamera(75, 2, 0.1, 50);
+    expect(uniforms.cameraNearFar.value.toArray()).toEqual([0.1, 50]);
+  });
+
+  it('upsamples by depth instead of taking one texel, and otherwise keeps the library shader', () => {
+    const camera = gameCamera();
+    const shader = new SmoothSSAOEffect(camera, new THREE.Texture(), { resolutionScale: 0.5 }).getFragmentShader();
+    const library = new SSAOEffect(camera, new THREE.Texture(), { resolutionScale: 0.5 }).getFragmentShader();
+    // Fails if a library update moves the chunk that is replaced.
+    expect(shader).not.toContain('aoNearest');
+    expect(shader).toContain('texelFetch(aoBuffer');
+    // A lowp sampler may not hold a view depth.
+    expect(shader).toContain('uniform mediump sampler2D aoBuffer;');
+    // Tinting by luminance and intensity, and the output alpha, are the library's own.
+    const tail = (s) => s.slice(s.indexOf('float l=luminance'));
+    expect(tail(library).length).toBeGreaterThan(100);
+    expect(tail(shader)).toBe(tail(library));
+  });
+
+  it('keeps the farthest depth of each 2x2 block, so a narrow slot stays in the half-resolution depth', () => {
+    const { fragmentShader } = new SmoothSSAOEffect(gameCamera(), new THREE.Texture(), { resolutionScale: 0.5 }).depthDownsamplingPass.fullscreenMaterial;
+    // Fails if a library update moves the line that is replaced.
+    expect(fragmentShader).not.toContain('index=findBestDepth(d)');
+    expect(fragmentShader).toContain('if(d[i]>d[index])index=i;');
+  });
+
+  it('also compares the upsample with the pixel-centre depth when the tier has one', () => {
+    const centreDepth = new THREE.DepthTexture(4, 4);
+    const ao = new SmoothSSAOEffect(gameCamera(), new THREE.Texture(), { resolutionScale: 0.5, depthAwareUpsampling: true, centreDepth });
+    expect(ao.defines.has('AO_CENTRE_DEPTH')).toBe(true);
+    expect(ao.uniforms.get('aoCentreDepth').value).toBe(centreDepth);
+    expect(ao.getFragmentShader()).toContain('getViewZ(texture2D(aoCentreDepth, uv).r)');
+    const plain = new SmoothSSAOEffect(gameCamera(), new THREE.Texture(), { resolutionScale: 0.5, depthAwareUpsampling: true });
+    expect(plain.defines.has('AO_CENTRE_DEPTH')).toBe(false);
+  });
+
+  it('runs at full resolution too', () => {
+    const ao = new SmoothSSAOEffect(gameCamera(), new THREE.Texture(), { resolutionScale: 1, depthAwareUpsampling: false });
+    ao.setSize(800, 600);
+    ao.initialize(renderer, false, THREE.HalfFloatType);
+    expect([ao.uniforms.get('aoBuffer').value.image.width, ao.renderTarget.width]).toEqual([800, 800]);
+    expect(ao.defines.has('DEPTH_AWARE_UPSAMPLING')).toBe(false);
+  });
+
+  describe('depth weighting of the blur', () => {
+    const near = 0.05;
+    const far = 160;
+    /** The depth buffer's value for a view depth: linear on screen across a flat surface. */
+    const raw = (z) => (far / (far - near)) * (1 - near / z);
+    const metres = (z) => (z * z * (far - near)) / (near * far);
+    /** The occlusion the middle of five texels comes out with. */
+    const blur = (ao, depths) => aoBlurRow(ao, depths.map(raw), metres(depths[2]), depths[2]);
+
+    it('averages all the taps of a flat surface, however steeply it is seen', () => {
+      const ao = [0, 0.1, 0.2, 0.3, 0.4];
+      expect(blur(ao, [1, 1, 1, 1, 1])).toBeCloseTo(0.2, 10);
+      // A floor 10 m away, 17 cm deeper from each AO texel to the next; a half-resolution depth texel samples up to a
+      // quarter of a texel off its centre.
+      const step = raw(10.17) - raw(10);
+      const floor = [-2, -1, 0, 1, 2].map((i) => raw(10) + i * step);
+      expect(aoBlurRow(ao, floor, metres(10), 10)).toBeCloseTo(0.2, 3);
+      const jittered = floor.map((v, i) => v + [0.25, -0.25, 0, 0.25, -0.25][i] * step);
+      expect(Math.abs(aoBlurRow(ao, jittered, metres(10), 10) - 0.2)).toBeLessThan(0.03);
+    });
+
+    it('keeps a frame 2 cm in front of the wall at 1 m and the wall behind it apart', () => {
+      expect(blur([0, 0, 0.6, 0.6, 0.6], [1, 1, 1.02, 1.02, 1.02])).toBeCloseTo(0.6, 1);
+      expect(blur([0.6, 0.6, 0, 0, 0], [1.02, 1.02, 1, 1, 1])).toBeLessThan(0.03);
+    });
+
+    it('keeps the occlusion where two walls meet', () => {
+      expect(blur([0.5, 0.5, 0.5, 0.5, 0.5], [0.96, 0.98, 1, 0.98, 0.96])).toBeCloseTo(0.5, 5);
+    });
+
+    it('leaves a slot or bar up to two texels wide unoccluded, which half resolution would draw as dashes', () => {
+      const full = [0.5, 0.5, 0.5, 0.5, 0.5];
+      expect(blur(full, [1, 1, 1.02, 1, 1])).toBe(0);
+      expect(blur(full, [1, 1, 1.02, 1.02, 1])).toBeLessThan(0.05);
+      expect(blur(full, [1.02, 1.02, 1, 1.02, 1.02])).toBe(0);
+      // Three texels wide is enough to be sampled along its whole length.
+      expect(blur(full, [1, 1.02, 1.02, 1.02, 1])).toBeCloseTo(0.5, 5);
+      // The second pass works on 1/z, which falls with distance.
+      expect(aoBlurRow(full, [1, 1, 1.02, 1, 1].map((z) => 1 / z), -(1.02 ** 2), 1.02)).toBe(0);
+    });
+  });
 });
 
 describe('reflections and power', () => {
@@ -358,9 +462,11 @@ describe('depth on the pale surfaces', () => {
 });
 
 describe('ceiling lamps as the light source', () => {
-  it('are far brighter than anything lit, yet kept out of the bloom by their zero alpha', () => {
+  it('glow white, yet are kept out of the bloom by their zero alpha', () => {
     const { sim, mats, lab } = buildStubbedLab();
-    expect(LAMP_GLOW).toBeGreaterThan(5);
+    // Enough to read as white, little enough for MSAA: at 5.5 a quarter-covered edge pixel still tone-mapped to white.
+    expect(LAMP_GLOW).toBeGreaterThanOrEqual(2.5);
+    expect(LAMP_GLOW).toBeLessThanOrEqual(3);
     expect(lab.meshes.lamps.material).toBe(mats.lamp);
     expect(lab.meshes.lamps.count).toBe(sim.rooms.reduce((n, r) => n + ceilingPanels(r.bounds).length, 0) + sim.corridors.length);
     // NoBlending keeps three from forcing alpha to 1.
@@ -370,9 +476,10 @@ describe('ceiling lamps as the light source', () => {
 
     const full = new BloomEffect({ luminanceThreshold: BLOOM_THRESHOLD });
     useValueThreshold(full);
-    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.5,texel.a)');
+    // Not 0.5: MSAA gives a partly covered lamp-edge pixel an alpha in between, and it must not bloom either.
+    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.99,texel.a)');
     useHalfResLuminance(full);
-    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.5,t.a)');
+    expect(full.luminanceMaterial.fragmentShader).toContain('step(0.99,t.a)');
   });
 });
 

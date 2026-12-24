@@ -403,9 +403,12 @@ ${decl}`)
   return mat;
 }
 
-/** A lamp face's colour and HDR strength: the tone curve needs this much to show it as white. */
+/**
+ * A lamp face's colour and HDR strength. 3 is enough for the tone curve to show it as white, and low enough for MSAA
+ * to smooth its edges: at 5.5 a quarter-covered pixel still tone-mapped to white and stayed a hard step.
+ */
 const LAMP_FACE = 0xfffefc;
-export const LAMP_GLOW = 5.5;
+export const LAMP_GLOW = 3;
 
 /**
  * Surface colours. `flat` stands in while the maps are missing and looks like the textured surface; `tint` multiplies
@@ -543,7 +546,7 @@ export function createMaterials(tier = null) {
     metalDark: lit({ color: 0x2b2f36, metalness: 0.5, roughness: 0.5, envMapIntensity: 0.6 }, { clearcoat: 0.1, clearcoatRoughness: 0.3 }),
     pitFloor: new THREE.MeshBasicMaterial({ color: 0x050208 }),
     glass: glassMaterial(tier?.transmission ?? false),
-    // The ceiling lamps' faces. Zero alpha marks them for the bloom to skip (PostFX): they are far brighter than
+    // The ceiling lamps' faces. Zero alpha marks them for the bloom to skip (PostFX): they are brighter than
     // anything lit, and they cover so much of the screen that blooming them would haze the whole frame.
     lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(LAMP_FACE).multiplyScalar(LAMP_GLOW), blending: THREE.NoBlending, opacity: 0 }),
     // Thin floor/ceiling/wall strips (a few cm wide): widened to >= ~1 px on screen so they fade instead of dashing (see LineWiden).

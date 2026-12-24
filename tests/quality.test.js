@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { EffectComposer } from 'postprocessing';
+import { PostFX, multisampleSceneOnly } from '../src/render/PostFX.js';
+import { createGradeLut } from '../src/render/PostEffects.js';
 import { TIERS, TIER_ORDER, GRAPHICS_OPTIONS, resolveTier, pixelRatioFor, pixelRatioChange, AdaptiveQuality } from '../src/render/Quality.js';
 import { fxBudget } from '../src/echo/EchoFx.js';
 
@@ -31,6 +35,54 @@ function play(aq, fpsAt, seconds, start = 0) {
     }
   }
   return { steps, t };
+}
+
+/** A composer stand-in: as in `postprocessing`, setting `multisampling` writes the count to both buffers. */
+function fakeComposer(samples = 0) {
+  const buffer = () => ({
+    samples,
+    disposed: 0,
+    dispose() {
+      this.disposed++;
+    },
+  });
+  return {
+    inputBuffer: buffer(),
+    outputBuffer: buffer(),
+    set multisampling(value) {
+      this.inputBuffer.samples = value;
+      this.outputBuffer.samples = value;
+    },
+    passes: [],
+    addPass(pass) {
+      this.passes.push(pass);
+    },
+    removeAllPasses() {
+      this.passes = [];
+    },
+    setSize() {},
+  };
+}
+
+/** Runs PostFX.build() for `tier` without a WebGL context: it only asks the renderer for its size. */
+function buildPostFx(tier) {
+  const size = (v) => v.set(640, 360);
+  const fx = Object.assign(Object.create(PostFX.prototype), {
+    tier,
+    renderer: { getSize: size, getDrawingBufferSize: size },
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    composer: fakeComposer(),
+    lut: createGradeLut(2),
+    dirt: new THREE.Texture(),
+    accent: new THREE.Color(1, 1, 1),
+    exposure: 1,
+    corruptOn: false,
+    godRayMesh: null,
+    godRayPlaceholder: new THREE.Mesh(),
+  });
+  fx.build();
+  return fx;
 }
 
 const capped = (fps) => () => fps;
@@ -133,10 +185,10 @@ describe('tier presets', () => {
     expect(TIERS.ultra.transmission).toBe(true);
   });
 
-  it('uses SMAA on every tier (post-tone-map AA) and no MSAA (too costly on the HDR buffer)', () => {
+  it('uses SMAA on every tier (post-tone-map AA) and adds 4x MSAA on Ultra only', () => {
     for (const name of TIER_ORDER) {
       expect(TIERS[name].smaa).toBe(true);
-      expect(TIERS[name].msaaSamples).toBe(0);
+      expect(TIERS[name].msaaSamples, name).toBe(name === 'ultra' ? 4 : 0);
     }
   });
 
@@ -423,5 +475,48 @@ describe('AdaptiveQuality', () => {
     const { step, t } = run(aq, 20, 20);
     expect(step).toBe('medium');
     expect(t).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('anti-aliasing in the post chain', () => {
+  it('multisamples the scene buffer only, disposing the other one so it is reallocated', () => {
+    const composer = fakeComposer();
+    multisampleSceneOnly(composer, 4);
+    expect(composer.inputBuffer.samples).toBe(4);
+    expect(composer.outputBuffer.samples).toBe(0);
+    expect(composer.outputBuffer.disposed).toBe(1);
+  });
+
+  it('leaves both buffers single-sampled, and allocated, without MSAA', () => {
+    const composer = fakeComposer();
+    multisampleSceneOnly(composer, 0);
+    expect(composer.inputBuffer.samples).toBe(0);
+    expect(composer.outputBuffer.samples).toBe(0);
+    expect(composer.outputBuffer.disposed).toBe(0);
+  });
+
+  it('holds across tier switches on the library composer, from the way its constructor leaves the buffers', () => {
+    // The constructor gives both buffers the samples, and its setter then returns early for the same count.
+    const composer = new EffectComposer(null, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
+    for (const samples of [4, 0, 4]) {
+      multisampleSceneOnly(composer, samples);
+      expect(composer.inputBuffer.samples).toBe(samples);
+      expect(composer.outputBuffer.samples).toBe(0);
+    }
+  });
+
+  it('is applied by PostFX when it builds a tier and when the tier changes', () => {
+    const fx = buildPostFx(TIERS.ultra);
+    expect(fx.composer.inputBuffer.samples).toBe(4);
+    expect(fx.composer.outputBuffer.samples).toBe(0);
+    fx.applyTier(TIERS.high);
+    expect(fx.composer.inputBuffer.samples).toBe(0);
+    expect(fx.composer.outputBuffer.samples).toBe(0);
+  });
+
+  it('adds no constant chromatic aberration, which splits edges into coloured steps SMAA cannot smooth', () => {
+    for (const tier of [TIERS.medium, TIERS.high, TIERS.ultra]) {
+      expect(buildPostFx(tier).lens.uniforms.get('uAberration').value, tier.name).toBe(0);
+    }
   });
 });

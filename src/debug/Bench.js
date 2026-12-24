@@ -28,7 +28,7 @@ export const ABLATIONS = [
   { id: 'bloom', label: 'Bloom off', when: (t) => !!t.bloom, patch: () => ({ bloom: null }) },
   { id: 'godrays', label: 'God rays off', when: (t) => t.godRays, patch: () => ({ godRays: false }) },
   { id: 'atmosphere', label: 'Soft light cones, dust and height fog off', when: (t) => t.atmosphere, patch: () => ({ atmosphere: false }) },
-  { id: 'filmfx', label: 'Film FX off (lens dirt, grain, aberration)', when: (t) => t.filmFx, patch: () => ({ filmFx: false }) },
+  { id: 'filmfx', label: 'Film FX off (lens dirt, grain)', when: (t) => t.filmFx, patch: () => ({ filmFx: false }) },
   { id: 'dpr1', label: 'Pixel ratio capped to 1.0', when: (t, env) => Math.min(env.dpr, t.pixelRatioCap) > 1, patch: () => ({ pixelRatioCap: 1 }) },
   {
     id: 'decor',

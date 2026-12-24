@@ -13,8 +13,9 @@ export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
  * `planarFloor` (Ultra, live) adds the mirrored half-res floor reflection (see FloorReflector).
  * Every tier ends the chain with SMAA after tone mapping (`smaaPreset` picks its quality): MSAA resolves the HDR
  * buffer before tone mapping, so bright neon edges (>1) clip back to hard stairs and only a post-tonemap pass
- * smooths them. No tier uses MSAA any more (`msaaSamples` stays a knob): on an integrated GPU 4x MSAA on the
- * half-float HDR buffer cost 9-13 ms/frame at 1920x912 for almost no visible gain over SMAA.
+ * smooths them. Ultra adds 4x MSAA (`msaaSamples`) for the thin geometry that one sample per pixel loses (vent
+ * slats, slim lamp frames), on the scene buffer only (see multisampleSceneOnly): that costs ~3 ms at 1920x1080 on
+ * an integrated GPU, against 9-11 ms with both composer buffers multisampled.
  * `aoSamples` (optional) sets the SSAO tap count, `godRayScale` / `godRaySamples` (optional) the god-ray buffer scale and march length,
  * `fullResDepth` (Ultra) keeps the normal/depth pre-pass at full resolution under half-res AO (the cones' soft fade reads it),
  * `wallClearcoat` the wall clear coat (boot-only; 0 makes walls plain standard material, which is a good chunk cheaper per pixel),
@@ -99,7 +100,7 @@ export const TIERS = Object.freeze({
     legacy: 'high',
     pixelRatioCap: 2,
     touchPixelRatioCap: 1.75,
-    msaaSamples: 0,
+    msaaSamples: 4,
     smaa: true,
     smaaPreset: 'ultra',
     bloom: Object.freeze({ resolutionScale: 1, levels: 6, lumaHalf: true }),

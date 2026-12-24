@@ -1050,23 +1050,30 @@ def decor_cable(g):
 @part('decor_rack', ground='wall')
 def decor_rack(g):
     xs, zs = 0.325, (0.026, 0.214)
+    # Faces turned to the wall ('-z') are left out: nobody can see them, and the dials need the triangles.
     for x in (-xs, xs):
         for z in zs:
             front = 0.017 if z > 0.1 else 0.022
-            box(g, 'metal', x - 0.022, x + 0.022, 0.03, 1.84, z - 0.022, z + front, bevel=0.009, skip={'-y', '+y'})
-            box(g, 'brass', x - 0.025, x + 0.025, 0.0, 0.036, z - 0.025, z + 0.025, bevel=0, skip={'-y'})
+            box(g, 'metal', x - 0.022, x + 0.022, 0.03, 1.84, z - 0.022, z + front, bevel=0.009, skip={'-z', '-y', '+y'})
+            box(g, 'brass', x - 0.025, x + 0.025, 0.0, 0.036, z - 0.025, z + 0.025, bevel=0, skip={'-z', '-y'})
     # Chunky top and bottom rails make the frame; the back pair stays square-edged.
     for y0, y1 in ((1.812, 1.88), (0.058, 0.118)):
         for z, bevel in zip(zs, (0, 0.014)):
             box(g, 'metal', -0.35, 0.35, y0, y1, z - 0.026 if z < 0.1 else z - 0.024, z + 0.026 if z < 0.1 else z + 0.02,
-                bevel=bevel, skip={'-z'} if z < 0.1 else ())
+                bevel=bevel, skip={'-z'})
         for x in (-xs, xs):
             box(g, 'metal', x - 0.022, x + 0.022, y0 + 0.008, y1 - 0.006, 0.04, 0.2, bevel=0, skip={'-z', '+z'})
     for x in (-0.318, 0.318):
         for y in (0.088, 1.84):
             prism(g, 'metal', octagon(0.04, 0.04, 0.014, x, y), 'z', 0.188, 0.2365, bevel=0, skip={'cap0'})
             stud(g, (x, y, 0.2365), 'z', r=0.019, h=0.0035)
+    # A dark back and sides: pale wall seen through the slots beside the units would break up into dashes.
+    box(g, 'metal', -0.303, 0.303, 0.1, 1.83, 0.02, 0.03, bevel=0, skip={'-x', '+x', '-y', '+y', '-z'})
+    for x in (-xs, xs):
+        box(g, 'metal', x - 0.004, x + 0.004, 0.1, 1.83, 0.03, 0.21, bevel=0, skip={'-y', '+y', '-z', '+z'})
     face = 0.214
+    # Sides of a dial's ring and knob: as many as the triangle budget holds.
+    seg = 14
     for i in range(5):
         y0 = 0.14 + i * 0.335
         y1 = y0 + 0.292
@@ -1076,9 +1083,6 @@ def decor_rack(g):
         for sx in (-0.262, 0.262):
             for sy in (y0 + 0.028, y1 - 0.028):
                 stud(g, (sx, sy, face), 'z', r=0.011, h=0.006)
-        for side in (-1, 1):
-            for k in range(3):
-                decal(g, 'metal', (side * 0.2885, mid - 0.06 + k * 0.06, 0.12), (side, 0, 0), (0, 1, 0), 0.1, 0.022)
         if i in (0, 4):
             for k in range(4):
                 decal(g, 'metal', (-0.12, mid - 0.072 + k * 0.048, face + 0.001), (0, 0, 1), (0, 1, 0), 0.22, 0.022)
@@ -1088,8 +1092,9 @@ def decor_rack(g):
         elif i == 3:
             for k in range(4):
                 decal(g, 'metal', (-0.14, mid - 0.066 + k * 0.044, face + 0.001), (0, 0, 1), (0, 1, 0), 0.2, 0.02)
-            lathe(g, 'brass', [(0.078, 0), (0.07, 0.012)], 10, (0.12, mid, face), 'z', smooth=30)
-            lathe(g, 'brass', [(0.046, 0), (0.042, 0.032), (0, 0.034)], 10, (0.12, mid, face), 'z', smooth=40)
+            # A ring needs its inner wall as well as its outer one, or a side of it vanishes at an angle.
+            lathe(g, 'brass', [(0.078, 0), (0.07, 0.012), (0.063, 0)], seg, (0.12, mid, face), 'z', smooth=30)
+            lathe(g, 'brass', [(0.046, 0), (0.042, 0.032), (0, 0.034)], seg, (0.12, mid, face), 'z', smooth=40)
         elif i == 2:
             for k in range(4):
                 decal(g, 'metal', (-0.2 + k * 0.04, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.02, 0.15)
@@ -1098,8 +1103,8 @@ def decor_rack(g):
                 hexhead(g, (x, mid, face), 'z', r=0.035, h=0.018)
         else:
             for x in (-0.12, 0.12):
-                lathe(g, 'brass', [(0.088, 0), (0.08, 0.014)], 10, (x, mid, face), 'z', smooth=30)
-                lathe(g, 'brass', [(0.046, 0), (0.04, 0.024), (0, 0.026)], 10, (x, mid, face), 'z', smooth=40)
+                lathe(g, 'brass', [(0.088, 0), (0.08, 0.014), (0.073, 0)], seg, (x, mid, face), 'z', smooth=30)
+                lathe(g, 'brass', [(0.046, 0), (0.04, 0.024), (0, 0.026)], seg, (x, mid, face), 'z', smooth=40)
 
 
 @part('decor_console', ground='wall')

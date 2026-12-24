@@ -78,6 +78,35 @@ describe('lab kit file', () => {
     }
   });
 
+  it('closes the rack dial rings, so no side of them vanishes at an angle', () => {
+    const g = kit.geometry('decor_rack');
+    const position = g.getAttribute('position');
+    const kind = g.getAttribute('aKind');
+    const index = g.index?.array ?? [...Array(position.count).keys()];
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    // Dial centres on the unit faces (decor_rack in tools/build_lab_kit.py).
+    for (const [x, y] of [[-0.12, 0.621], [0.12, 0.621], [0.12, 1.291]]) {
+      const faces = { out: 0, in: 0 };
+      for (let i = 0; i < index.length; i += 3) {
+        if (kind.getX(index[i]) !== KIT_KINDS.Kit_Brass) continue;
+        a.fromBufferAttribute(position, index[i]);
+        b.fromBufferAttribute(position, index[i + 1]);
+        c.fromBufferAttribute(position, index[i + 2]);
+        const at = a.clone().add(b).add(c).divideScalar(3);
+        const radial = new THREE.Vector2(at.x - x, at.y - y);
+        // Between the knob and the rim, proud of the unit's face.
+        if (radial.length() < 0.055 || radial.length() > 0.095 || at.z < 0.215) continue;
+        const normal = b.sub(a).cross(c.sub(a)).normalize();
+        const lean = radial.normalize().dot(new THREE.Vector2(normal.x, normal.y));
+        if (lean > 0.3) faces.out++;
+        if (lean < -0.3) faces.in++;
+      }
+      // An outer wall and an inner wall, each two triangles a segment, of at least ten segments.
+      expect(faces.out).toBeGreaterThanOrEqual(20);
+      expect(faces.in).toBe(faces.out);
+    }
+  });
+
   it('keeps the vent fan inside its housing', () => {
     const at = kit.anchor('decor_vent_fan').position;
     const fan = boxOf('decor_vent_fan').clone().translate(at);

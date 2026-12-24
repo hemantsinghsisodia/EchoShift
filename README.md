@@ -60,14 +60,14 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 | --- | --- |
 | Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, one afterimage behind a moving Echo (two from Medium up), and a CSS filter for corruption glitches. |
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
-| High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
-| Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
+| High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, and clear-coated (physical) metal, floor and block materials. |
+| Ultra | Everything in High plus 4x MSAA on the scene (thin vent slats and lamp frames stay whole), two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
 | Auto | Starts on Low for touch devices and High for everything else, then watches the frame rate and steps down one tier at a time when it stays under 50 fps. Stepping down from Ultra switches the floor reflection off. It goes back up only if even Low turns out less than about 10% faster than where it began (the frame rate is capped, for example by an energy saver or a 48 Hz display, not by the GPU), and then stays there. |
 
 Notes:
 
 - Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the number of Echo afterimages, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
-- Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so with SMAA as the only anti-aliasing they fade out with distance instead of breaking into dashes.
+- Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so they fade out with distance instead of breaking into dashes, also below Ultra, where SMAA is the only anti-aliasing.
 - All lit surfaces share a baked, per-room environment map for reflections. The lab is bright (white walls, pale floor, ceiling lamps), so colour carries meaning: lasers, plates and objectives are saturated HDR colours drawn with normal blending, and their emissives drive the bloom.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
 

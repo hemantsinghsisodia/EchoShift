@@ -168,6 +168,10 @@ html, body {
 
 .btn.small { font-size: 14px; padding: 10px 28px; margin-top: 18px; }
 
+/* The title screen's buttons sit over the lit scene, a white door at worst: a dark backing like the HUD panels'. */
+#menu .btn { background: linear-gradient(90deg, rgba(42, 108, 255, 0.18), rgba(176, 107, 255, 0.12)), rgba(8, 14, 34, 0.8); }
+#menu .btn:hover, #menu .btn:focus-visible { background: linear-gradient(90deg, rgba(42, 108, 255, 0.5), rgba(176, 107, 255, 0.4)), rgba(8, 14, 34, 0.8); }
+
 .dialog {
   padding: 34px 42px;
   max-width: 980px;
@@ -261,7 +265,15 @@ body.touch .choice-btn { min-height: 48px; }
 .briefing .btn { margin-top: 12px; width: 100%; }
 
 /* ---------- HUD ---------- */
-#hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  /* The hint panel hangs from this line and the title card stands on it, growing upward, so the two cannot overlap
+     however many lines either wraps to. The floor leaves room above it for the tallest card. */
+  --card-line: max(27%, min(236px, 48%));
+}
 
 .hud-top-left {
   position: absolute;
@@ -427,13 +439,18 @@ body.touch .choice-btn { min-height: 48px; }
 @keyframes promptIn { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 #toast {
+  /* Kept clear of the corner panels: centred on screen while there is room, then pushed into the gap between them. */
+  --clear-left: 414px;
+  --clear-right: 236px;
+  --half: clamp(230px, calc(50% - var(--clear-left)), 320px);
   position: absolute;
-  left: 50%;
-  top: 18%;
-  transform: translateX(-50%);
+  bottom: calc(100% - var(--card-line) + 8px);
+  left: max(var(--clear-left), calc(50% - var(--half)));
+  right: max(var(--clear-right), calc(50% - var(--half)));
+  width: fit-content;
+  margin-inline: auto;
   text-align: center;
-  max-width: 640px;
-  padding: 16px 30px;
+  padding: 16px clamp(14px, 2vw, 30px);
   background: linear-gradient(90deg, transparent, rgba(8, 14, 34, 0.8) 15%, rgba(8, 14, 34, 0.8) 85%, transparent);
   animation: toastIn 0.6s ease-out;
 }
@@ -441,10 +458,10 @@ body.touch .choice-btn { min-height: 48px; }
 #guide {
   position: absolute;
   left: 50%;
-  top: 27%;
+  top: var(--card-line);
   transform: translateX(-50%);
   width: min(520px, 46vw);
-  max-height: 46vh;
+  max-height: min(46vh, calc(100% - var(--card-line) - 8px));
   overflow: auto;
   padding: 12px 18px 10px;
   text-align: left;
@@ -465,11 +482,28 @@ body.touch .choice-btn { min-height: 48px; }
 
 #toast.out { animation: toastOut 0.6s ease-in forwards; }
 
-.toast-head { font-size: 26px; font-weight: 800; letter-spacing: 0.4em; text-shadow: 0 0 16px var(--blue); }
+.toast-head { font-size: clamp(16px, 2vw, 26px); font-weight: 800; letter-spacing: 0.4em; text-shadow: 0 0 16px var(--blue); }
 .toast-body { margin-top: 8px; font-size: 15px; line-height: 1.5; color: rgba(220, 232, 255, 0.9); letter-spacing: 0.05em; }
 
 @keyframes toastIn { from { opacity: 0; letter-spacing: 0.8em; } to { opacity: 1; } }
-@keyframes toastOut { to { opacity: 0; transform: translate(-50%, -12px); } }
+@keyframes toastOut { to { opacity: 0; transform: translateY(-12px); } }
+
+/* With the FPS readout showing (top centre), the title card needs a little more headroom. */
+body:not(.touch) #hud:where(:has(#perf-overlay:not(.hidden))) { --card-line: max(27%, min(258px, 52%)); }
+
+/* The gap between the corner panels is slim on a small window: tighten the card's type so it fits. */
+@media (max-width: 1100px) {
+  body:not(.touch) .toast-head { letter-spacing: 0.2em; }
+  body:not(.touch) .toast-body { font-size: 13px; }
+}
+
+/* Narrower still and there is no gap at all: the card and the panel go below the corner panels. */
+@media (max-width: 799px) {
+  body:not(.touch) #hud { --card-line: max(27%, min(430px, calc(100% - 150px))); }
+  body:not(.touch) #toast { --clear-left: 12px; --clear-right: 12px; --half: 320px; }
+  /* Once the card has gone, the opened steps get the height back. */
+  body:not(.touch) #hud:where(:has(#toast.hidden):has(#guide-steps:not(.hidden))) { --card-line: max(27%, min(236px, 48%)); }
+}
 
 #tutorial {
   position: absolute;
@@ -715,10 +749,11 @@ body.touch .echo-pips i { width: 12px; height: 4px; }
 body.touch .paradox { font-size: 9px; margin-top: 4px; letter-spacing: 0.12em; }
 body.touch .abilities { display: none; }
 body.touch #prompt { font-size: 10px; top: calc(50% + 30px); letter-spacing: 0.16em; }
+/* Below the PAUSE / HINT / RESTART buttons there is room for a three-line card, then the hint panel. */
+body.touch #hud { --card-line: calc(max(10px, env(safe-area-inset-top)) + 120px); }
 body.touch #guide {
-  top: 112px;
   width: min(440px, 58vw);
-  max-height: 230px;
+  max-height: min(230px, calc(100% - var(--card-line) - 4px));
   padding: 8px 10px;
 }
 body.touch .guide-head { font-size: 10px; letter-spacing: 0.16em; }
@@ -727,8 +762,8 @@ body.touch #guide ol { font-size: 10px; line-height: 1.35; max-height: 130px; }
 body.touch .guide-foot { font-size: 9px; }
 body.touch .pause-guide p,
 body.touch .pause-guide ol { font-size: 12px; }
-body.touch #toast { top: 14%; max-width: 50vw; padding: 8px 16px; }
-body.touch .toast-head { font-size: 14px; letter-spacing: 0.2em; }
+body.touch #toast { --clear-left: calc(34vw + 16px); --clear-right: 112px; --half: 220px; padding: 8px 12px; }
+body.touch .toast-head { font-size: min(14px, 2.1vw); letter-spacing: 0.2em; }
 body.touch .toast-body {
   font-size: 11px;
   display: -webkit-box;
@@ -745,6 +780,13 @@ body.touch #tutorial {
   line-height: 1.35;
 }
 body.touch #banner { font-size: 18px; letter-spacing: 0.25em; padding: 8px 0; }
+/* The shortest phones: a smaller card, so the hint panel keeps its height. */
+@media (max-height: 340px) {
+  body.touch #hud { --card-line: calc(max(10px, env(safe-area-inset-top)) + 102px); }
+  body.touch #toast { padding: 3px 8px; }
+  body.touch .toast-head { font-size: 11px; }
+  body.touch .toast-body { margin-top: 2px; font-size: 10px; }
+}
 #touch-pause { left: 50%; transform: translateX(-210%); }
 #touch-hint { left: 50%; transform: translateX(-50%); }
 #touch-restart { left: 50%; transform: translateX(110%); }

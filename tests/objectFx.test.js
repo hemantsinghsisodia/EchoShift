@@ -24,6 +24,26 @@ describe('door sweep', () => {
     expect(m.uniforms.uProgress.value).toBe(0);
     expect(m.uniforms.uAmount.value).toBe(0);
   });
+
+  it('dims with the lab power, so it does not light up a door passed in the blackout', () => {
+    const door = new Simulation().rooms[7].exitDoor;
+    const view = createObjectView(door, { mats: createMaterials(), geos: createGeometries() });
+    const amountAt = (power) => {
+      energyShared.uPower.value = power;
+      door.openAmount = 0.5;
+      view.update(0, 0, 1 / 60);
+      return view.sweepMat.uniforms.uAmount.value;
+    };
+    try {
+      const lit = amountAt(1);
+      expect(lit).toBeCloseTo(doorSweepAmount(0.5), 10);
+      // Squared, like the kit's screens: at the blackout's floor power the band all but goes out.
+      expect(amountAt(0.3)).toBeCloseTo(lit * 0.09, 10);
+      expect(amountAt(1)).toBeCloseTo(lit, 10);
+    } finally {
+      energyShared.uPower.value = 1;
+    }
+  });
 });
 
 describe('laser sparks', () => {

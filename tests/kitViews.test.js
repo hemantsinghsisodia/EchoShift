@@ -228,6 +228,68 @@ describe('doors of every size and direction', () => {
   });
 });
 
+/**
+ * Faces of `view` that lie in the same plane as a face of one of `boxes`, look the same way and overlap it: the two
+ * fight for the same pixels and flicker. Only upright and level faces can, the boxes being axis-aligned.
+ */
+function sharedFaces(view, boxes) {
+  const found = [];
+  view.group.updateMatrixWorld(true);
+  view.group.traverse((mesh) => {
+    if (!mesh.isMesh || !mesh.visible) return;
+    const points = vertices(mesh);
+    const index = mesh.geometry.index;
+    const count = index ? index.count : points.length;
+    for (let i = 0; i < count; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => points[index ? index.getX(i + k) : i + k]);
+      const normal = new THREE.Triangle(a, b, c).getNormal(new THREE.Vector3());
+      const axis = ['x', 'y', 'z'].findIndex((k) => Math.abs(normal[k]) > 0.999);
+      if (axis < 0) continue;
+      const k = 'xyz'[axis];
+      const [u, v] = ['x', 'y', 'z'].filter((n) => n !== k);
+      // Nothing looks up from below the ground floor, so faces turned down there never show.
+      if (k === 'y' && normal.y < 0 && a.y < 0.001) continue;
+      for (const box of boxes) {
+        const plane = normal[k] > 0 ? box.max[axis] : box.min[axis];
+        if (Math.abs(a[k] - plane) > 0.002) continue;
+        const iu = 'xyz'.indexOf(u);
+        const iv = 'xyz'.indexOf(v);
+        // Sample the triangle: a point of it strictly inside the box face, with nothing solid just in front of it
+        // (a buried face cannot be seen), is a fight.
+        const inside = [[1 / 3, 1 / 3], [0.8, 0.1], [0.1, 0.8], [0.1, 0.1], [0.45, 0.45], [0.45, 0.1], [0.1, 0.45]].some(([s, t]) => {
+          const p = a.clone().addScaledVector(b.clone().sub(a), s).addScaledVector(c.clone().sub(a), t);
+          if (!(p[u] > box.min[iu] + 1e-4 && p[u] < box.max[iu] - 1e-4 && p[v] > box.min[iv] + 1e-4 && p[v] < box.max[iv] - 1e-4)) return false;
+          p.addScaledVector(normal, 0.003);
+          return !boxes.some((o) => ['x', 'y', 'z'].every((n, j) => p[n] > o.min[j] && p[n] < o.max[j]));
+        });
+        if (inside) found.push(`${k}=${a[k].toFixed(3)} (${u} ${a[u].toFixed(2)}, ${v} ${a[v].toFixed(2)})`);
+      }
+    }
+  });
+  return [...new Set(found)];
+}
+
+describe('doors and the walls around them', () => {
+  const around = [
+    ...sim.rooms.flatMap((room) => [...room.geometry.floors, ...room.geometry.walls, ...room.geometry.blocks, ...room.geometry.glass]),
+    ...sim.corridors.flatMap((c) => c.boxes),
+  ];
+
+  it.each([
+    ['kit', () => kit],
+    ['fallback', () => null],
+  ])('share no visible face on any door in the lab (%s)', (_, parts) => {
+    const doors = ofType(Door);
+    expect(new Set(doors.map((d) => d.axis))).toEqual(new Set(['x', 'z']));
+    expect(new Set(doors.map((d) => d.width)).size).toBeGreaterThan(1);
+    for (const door of doors) {
+      const view = createObjectView(door, { ...baseCtx(), kit: parts() });
+      view.update(0, 1, 1 / 60);
+      expect(sharedFaces(view, around), `${door.id} at ${door.pos.x}, ${door.pos.y}, ${door.pos.z}`).toEqual([]);
+    }
+  });
+});
+
 describe('solid shapes match their collision', () => {
   it('keeps consoles and nodes within 0.1 m of their box below 0.9 m, whichever way they face', () => {
     const ctx = { ...baseCtx(), kit };

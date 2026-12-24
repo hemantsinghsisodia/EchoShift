@@ -8,7 +8,7 @@ import { MovingPlatform } from '../objects/MovingPlatform.js';
 import { Laser } from '../objects/Laser.js';
 import { EnergyNode } from '../objects/EnergyNode.js';
 import { EchoFurnace } from '../objects/EchoFurnace.js';
-import { createDoorSweepMaterial, doorSweepAmount } from './EnergyMaterials.js';
+import { createDoorSweepMaterial, doorSweepAmount, energyShared } from './EnergyMaterials.js';
 import { createKitMaterial } from './PropKit.js';
 import { kitFor, kitMesh, merge, mesh, placed } from './ViewParts.js';
 import { LaserView } from './LaserViews.js';
@@ -179,13 +179,19 @@ class ConsoleView {
   }
 }
 
+/**
+ * How far a door frame stands into its opening. The wall's end faces and the lintel's underside lie on the opening, so
+ * a frame flush with them shares those planes and flickers. Only the view moves: collision keeps the full opening.
+ */
+const DOOR_REVEAL = 0.012;
+
 /** Both posts and the header of a door as one geometry. The header stretches to the door's width; the posts do not. */
 function doorFrame(kit, width, height, post, header) {
-  const x = width / 2 + 0.15;
+  const x = width / 2 + 0.15 - DOOR_REVEAL;
   return merge([
     placed(kit.geometry(post), { x: -x, sy: height / 3.2 }),
     placed(kit.geometry(post), { x, ry: Math.PI, sy: height / 3.2 }),
-    placed(kit.geometry(header), { y: height - 3.2, sx: width / 2.4 }),
+    placed(kit.geometry(header), { y: height - 3.2 - DOOR_REVEAL, sx: width / 2.4 }),
   ]);
 }
 
@@ -245,11 +251,11 @@ class DoorView {
   buildPrimitives({ mats, geos }) {
     const { width: w, doorHeight: h, thickness: t } = this.obj;
     const postL = mesh(geos.box, mats.metalDark, 0.3, h + 0.3, t + 0.3);
-    postL.position.set(-w / 2 - 0.15, (h + 0.3) / 2, 0);
+    postL.position.set(-w / 2 - 0.15 + DOOR_REVEAL, (h + 0.3) / 2, 0);
     const postR = postL.clone();
-    postR.position.x = w / 2 + 0.15;
+    postR.position.x = w / 2 + 0.15 - DOOR_REVEAL;
     const header = mesh(geos.box, mats.metalDark, w + 0.6, 0.3, t + 0.3);
-    header.position.y = h + 0.15;
+    header.position.y = h + 0.15 - DOOR_REVEAL;
     this.indicators = [];
     for (const side of [-1, 1]) {
       const bar = mesh(geos.box, mats.blue, w, 0.06, 0.02);
@@ -298,7 +304,9 @@ class DoorView {
     for (const sw of this.sweeps) sw.visible = moving;
     if (moving) {
       this.sweepMat.uniforms.uProgress.value = k;
-      this.sweepMat.uniforms.uAmount.value = sweep;
+      // It gives its own light, so it has to fail with the lab's power. Squared, like the kit's screens: linear still
+      // left tan bands across a door passed in the blackout.
+      this.sweepMat.uniforms.uAmount.value = sweep * energyShared.uPower.value ** 2;
       this.sweepMat.uniforms.uColor.value.set(o.sealed || o.locked ? COLORS.red : mat === this.mats.amber ? COLORS.amber : COLORS.cyan);
     }
   }

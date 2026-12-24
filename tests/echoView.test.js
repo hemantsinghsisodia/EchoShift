@@ -7,6 +7,9 @@ import { echoLook } from '../src/echo/EchoMaterial.js';
 import { loadEchoModel, echoModelReady } from '../src/render/EchoModel.js';
 import { createGeometries } from '../src/render/Geometries.js';
 import { FLAG_JUMPING } from '../src/player/Player.js';
+import { Simulation } from '../src/core/Simulation.js';
+import { createObjectView } from '../src/render/ObjectViews.js';
+import { createMaterials } from '../src/render/Materials.js';
 
 /** What the badge paints, so its contrast can be checked without a canvas. */
 const painted = [];
@@ -233,9 +236,20 @@ describe('an Echo view with the rig', () => {
     const orders = skinned(ghost).map((m) => m.renderOrder);
     expect(orders).toHaveLength(3);
     expect(Math.min(...orders)).toBeGreaterThan(liveBody.renderOrder);
-    // Glass (4), light cones (5) and laser sheets (6) are drawn after it, so those in front of it cover it.
-    expect(Math.max(...orders)).toBeLessThan(4);
     live.dispose();
+    ghost.dispose();
+  });
+
+  it('draws the timeline preview after the lasers, so its depth cannot hide a hazard behind it', () => {
+    const ctx = { mats: createMaterials(), geos: createGeometries() };
+    const lasers = new Simulation().rooms.flatMap((r) => r.lasers).map((laser) => createObjectView(laser, ctx));
+    const beamOrders = lasers.flatMap((v) => v.beams.map((beam) => beam.renderOrder));
+    const ghost = new EchoView(fakeEcho(), geos, { preview: true });
+    const written = [];
+    ghost.group.traverse((o) => o.isMesh && o.material.depthWrite && written.push(o));
+    // At least the figure's own depth and its badge.
+    expect(written.map((o) => o.material)).toEqual(expect.arrayContaining([ghost.mats.depth, ghost.badge.material]));
+    for (const o of written) expect(o.renderOrder).toBeGreaterThan(Math.max(...beamOrders));
     ghost.dispose();
   });
 

@@ -23,10 +23,11 @@ const REWIND = 8;
  */
 const PASSES = [['depth', -2], ['outline', -1], ['body', 0]];
 /**
- * The preview ghost's passes come after every live Echo's colour: its depth, laid down with theirs, would cut away a
- * live Echo behind it and leave only the faint ghost. They still come before the lasers, glass and light cones.
+ * The preview ghost is drawn after everything else in the world (lasers go up to 6, a moving door's sweep is 7). Its
+ * depth would otherwise cut away whatever is drawn later behind it, a live Echo or a laser, and leave only the faint
+ * ghost where they are.
  */
-const PREVIEW_PASSES = [['depth', 1], ['outline', 2], ['body', 3]];
+const PREVIEW_PASSES = [['depth', 8], ['outline', 9], ['body', 10]];
 /** Where the badge sits, and the room it keeps above the head's joint when a jump raises the head towards it. */
 const BADGE_HEIGHT = 2.15;
 const BADGE_CLEARANCE = 0.45;
@@ -82,8 +83,10 @@ export class EchoView {
     this.badge = makeBadge(echo.serial, this.look);
     this.badge.position.y = BADGE_HEIGHT;
     this.badge.material.opacity = this.strength;
-    // The preview ghost is never updated, so its badge turns to the camera as it is drawn.
+    // The preview ghost is never updated, so its badge turns to the camera as it is drawn. The plate writes depth, so
+    // it waits for the lasers like the rest of the ghost.
     if (this.preview) {
+      this.badge.renderOrder = PREVIEW_PASSES.at(-1)[1];
       this.badge.onBeforeRender = (renderer, scene, camera) => {
         this.badge.quaternion.copy(camera.quaternion);
         this.badge.updateMatrixWorld();

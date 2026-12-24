@@ -60,7 +60,7 @@ export class EchoFx {
     this.floor?.material.dispose();
   }
 
-  /** A soft blue pool under the feet with a thin ring in it. It also grounds the figure where nothing casts shadows. */
+  /** A soft blue pool under the feet with a faint hairline ring in it. It also grounds the figure where nothing casts shadows. */
   _buildFloor(look) {
     const mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -84,10 +84,10 @@ export class EchoFx {
         varying vec2 vAt;
         void main() {
           float r = length(vAt);
-          float pool = 0.6 * (1.0 - smoothstep(0.05, 1.0, r));
-          float thin = max(fwidth(r), 0.012);
-          float ring = 0.85 * (1.0 - smoothstep(thin, thin * 2.4, abs(r - uRing)));
-          float a = max(pool, ring) * uOpacity;
+          float pool = 0.68 * (1.0 - smoothstep(0.0, 0.95, r));
+          float thin = max(fwidth(r), 0.008);
+          float ring = 0.3 * (1.0 - smoothstep(thin * 0.4, thin * 1.4, abs(r - uRing)));
+          float a = (pool + ring * (1.0 - pool)) * uOpacity;
           if (a < 0.004) discard;
           gl_FragColor = vec4(mix(uGlow, uLine, ring), a);
         }

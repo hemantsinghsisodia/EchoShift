@@ -410,7 +410,7 @@ class Body:
                         return True
         return False
 
-    def line(self, surf, path, height, weight, start, width=0.0072, ridge=0.0032, kind=LINE, step=0.031):
+    def line(self, surf, path, height, weight, start, width=0.01, ridge=0.0032, kind=LINE, step=0.031):
         """
         A ridge along `path` (address points), kinks and all, about `height` off the surface. `start` is the distance
         from the chest device to its first point; the line distance runs on from there. Drawn by draw_lines().
@@ -994,7 +994,7 @@ class Figure:
                                         (1163, 355), (1160, 388)], mirror), 0.0004, w, 0.28)
             body.line(torso, self.back([(1151, 417), (1143, 448), (1131, 465), (1126, 476)], mirror), 0.0004, w, 0.62)
         # Down the breastbone.
-        body.line(torso, [(0, row(262)), (0, row(294)), (0, row(347))], 0.0125, w, 0.05, width=0.0061)
+        body.line(torso, [(0, row(262)), (0, row(294)), (0, row(347))], 0.0125, w, 0.05, width=0.0085)
         for mirror in (False, True):
             u, y = self.front([(279, 190)], mirror)[0]
             body.bolt(torso, u, y, 0.0085, w)

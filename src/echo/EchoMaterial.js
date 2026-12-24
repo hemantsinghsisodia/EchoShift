@@ -11,10 +11,10 @@ import * as THREE from 'three';
 
 /** One look per Echo, then they repeat: blue, violet, azure, indigo. `base` is a lit armour plate. */
 const LOOKS = [
-  { hue: 0.62, base: [0.031, 0.072, 0.43], edge: [0.338, 1.143, 2.975], line: [0.022, 0.448, 1.023] },
-  { hue: 0.715, base: [0.081, 0.0255, 0.3232], edge: [0.53, 0.43, 2.204], line: [0.073, 0.172, 0.994] },
-  { hue: 0.575, base: [0.0205, 0.1257, 0.2938], edge: [0.246, 2.2, 3.99], line: [0.003, 0.647, 0.992] },
-  { hue: 0.67, base: [0.0397, 0.0298, 0.34], edge: [0.464, 0.697, 2.526], line: [0.043, 0.267, 0.982] },
+  { hue: 0.62, base: [0.034, 0.093, 0.495], edge: [0.338, 1.143, 2.975], line: [0.022, 0.448, 1.023] },
+  { hue: 0.715, base: [0.088, 0.033, 0.372], edge: [0.53, 0.43, 2.204], line: [0.073, 0.172, 0.994] },
+  { hue: 0.575, base: [0.0225, 0.162, 0.338], edge: [0.246, 2.2, 3.99], line: [0.003, 0.647, 0.992] },
+  { hue: 0.67, base: [0.043, 0.038, 0.391], edge: [0.464, 0.697, 2.526], line: [0.043, 0.267, 0.982] },
 ];
 
 export function echoLook(serial) {
@@ -171,37 +171,37 @@ void main() {
   // A soft light from above and a little behind the viewer, so the figure looks modelled from any side.
   vec3 L = normalize(vec3(0.0, 1.0, 0.0) + V * 0.55);
   float wrap = dot(N, L) * 0.5 + 0.5;
-  float light = 0.55 + 0.78 * wrap * wrap;
+  float light = 0.45 + wrap * wrap;
   float ao = mix(0.35, 1.0, vShade);
-  float gloss = pow(max(dot(reflect(-L, N), V), 0.0), 18.0);
+  float gloss = pow(max(dot(reflect(-L, N), V), 0.0), 10.0);
 
   vec3 col;
   float alpha = mix(0.975, 1.0, smoothstep(0.2, 0.7, grazing));
   if (kind == 0) {
-    col = uBase * vec3(0.6, 0.58, 0.68) * light * ao * ao;
+    col = uBase * vec3(0.3, 0.31, 0.49) * light * ao * ao;
   } else if (kind == 1) {
-    col = uBase * light * ao * 1.12 + uEdge * gloss * 0.04;
+    col = uBase * light * ao + uEdge * gloss * 0.1;
   } else if (kind == 2) {
     // Hottest where the line leaves the chest device, with a slow pulse running out along it.
     float hot = 1.0 - smoothstep(0.0, 0.45, vLine);
     float pulse = smoothstep(0.11, 0.0, abs(fract(vLine * 1.3 - uTime * 0.33) - 0.5)) * live;
-    col = uLine * (0.95 + 1.3 * hot + 1.4 * pulse) + uEdge * pulse * 0.2;
+    col = uLine * (0.75 + 1.15 * hot + 1.25 * pulse) + uEdge * pulse * 0.1;
     alpha = 1.0;
   } else if (kind == 3) {
     // Dark glass with a pale reflection of the ceiling near the top.
     vec3 R = reflect(-V, N);
-    col = uBase * vec3(0.07, 0.09, 0.19);
-    col += mix(uBase, uEdge, 0.35) * smoothstep(0.3, 0.95, R.y) * 0.45;
+    col = uBase * vec3(0.026, 0.028, 0.11);
+    col += mix(uBase, uEdge, 0.35) * smoothstep(0.3, 0.95, R.y) * 0.3;
     col += uEdge * smoothstep(0.93, 0.985, dot(R, normalize(vec3(V.x + 0.35, 1.1, V.z)))) * 0.25;
     alpha = 1.0;
   } else if (kind == 4) {
     vec2 d = (vBind.xy - uLens.xy) / max(uLens.w, 1e-4);
     float r = length(d);
     float swirl = 0.5 + 0.5 * sin(atan(d.y, d.x) * 3.0 + r * 7.0 - uTime * 2.6);
-    col = mix(uLine * 1.5, vec3(0.12, 3.1, 3.7), smoothstep(0.95, 0.0, r)) * (0.72 + 0.45 * swirl);
+    col = mix(uLine * 1.5, vec3(0.1, 9.0, 8.0), smoothstep(0.95, 0.0, r)) * (0.85 + 0.4 * swirl);
     alpha = 1.0;
   } else {
-    col = uBase * 1.7 * light * ao + uEdge * gloss * 0.12;
+    col = uBase * 1.55 * light * ao + uEdge * gloss * 0.12;
   }
 
   // Fine scan lines, faded out before they are thin enough on screen to shimmer.
@@ -211,11 +211,11 @@ void main() {
   col *= 1.0 + 0.085 * scan;
 
   // The plates' edges catch the light: thin crisp lines that draw the armour.
-  if (kind == 1 || kind == 5) col = mix(col, uEdge * 0.55 + uBase * 0.45, smoothstep(0.35, 0.95, vRim) * 0.9);
+  if (kind == 1 || kind == 5) col = mix(col, uEdge * 0.75 + uBase * 0.3, smoothstep(0.35, 0.95, vRim) * 0.9);
 
   // A thin bright line just inside the silhouette.
-  float inner = smoothstep(0.55, 0.86, grazing);
-  if (kind != 4) col = mix(col, uEdge * 0.85, inner * 0.8);
+  float inner = smoothstep(0.5, 0.84, grazing);
+  if (kind != 4) col = mix(col, uEdge * 1.15, inner * 0.85);
 
   if (uFrozen > 0.001) {
     vec3 ice = ICE * (0.45 + 0.55 * light) * ao;
@@ -251,7 +251,7 @@ uniform vec3 uBase;
 
 void main() {
   float forming = dissolveEdge();
-  vec3 col = uBase * vec3(0.33, 0.42, 0.74);
+  vec3 col = uBase * vec3(1.7, 2.8, 2.0);
   col = mix(col, ICE_DARK, uFrozen);
   col = mix(col, MAGENTA * 0.6, uCorrupt);
   col = mix(col, CYAN_EDGE, max(forming, uFlash));

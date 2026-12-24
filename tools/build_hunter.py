@@ -885,7 +885,8 @@ def build_core():
                 lean = math.copysign(0.163 + (0.082 - z) * 0.22, x)
                 return V(lean + face * h, y, z), V(face, 0, 0.22 * math.copysign(1, x * face)).normalized()
 
-            plate(g, [(0.035, -0.072), (0.130, -0.078), (0.146, 0.0), (0.130, 0.078), (0.035, 0.072)], cheek, 0.0,
+            plate(g, [(0.035, -0.072), (0.136, -0.098), (0.151, -0.045), (0.151, 0.045), (0.136, 0.098), (0.035, 0.072)],
+                  cheek, 0.0,
                   0.005, 0.007, step=0.2, seg=0.2)
     keel = [V(0, -0.052, -0.112), V(0, -0.022, -0.172), V(0, 0.022, -0.172), V(0, 0.052, -0.112)]
     for side in (-0.005, 0.005):
@@ -1331,7 +1332,7 @@ def preview_materials(heat):
 
 
 def place(nodes, colours, materials, amount, at=(0, 0, 0), yaw=0.0, lean=True):
-    """The Hunter in the Blender scene, `amount` open. Without `lean`, open parts are flattened to show outlines."""
+    """The Hunter in the Blender scene, `amount` open. Without `lean`, each blade is stood up into the front plane."""
     import bpy
 
     placed = pose(nodes, amount)
@@ -1342,8 +1343,13 @@ def place(nodes, colours, materials, amount, at=(0, 0, 0), yaw=0.0, lean=True):
         p = [Vector(game(q)) for q in p]
         n = [V(-q.x, q.y, -q.z) for q in n]
         if not lean and node.name.startswith('blade_'):
-            # Undo the sweep: stretch each blade out along its radius by 1 / cos(40 degrees).
-            stretch = 1 / math.cos(math.radians(40))
+            # Undo the sweep: stretch each blade out along its radius by the slope from its root to its tip.
+            radii = [math.hypot(q.x, q.y - CORE_Y) for q in p]
+            root, tip = min(radii), max(range(len(p)), key=radii.__getitem__)
+            behind = [q.z for q, r in zip(p, radii) if r < root + 0.03]
+            angle = math.atan2(abs(p[tip].z - sum(behind) / len(behind)), radii[tip] - root)
+            print(f'  {node.name}: leans {math.degrees(angle):.0f} degrees')
+            stretch = 1 / math.cos(angle)
             flat = []
             for q in p:
                 d = V(q.x, q.y - CORE_Y, 0)
@@ -1486,7 +1492,7 @@ def render_previews(out_dir, nodes, colours):
         closed = render(out_dir, 'closed', 480, 941, 300, 413, 513)
         clear(objects)
         objects = place(nodes, colours, hunting, 1.0, lean=lean)
-        opened = render(out_dir, 'open', 1192, 941, 989 - 480, 440, 715)
+        opened = render(out_dir, 'open', 1192, 941, 989 - 480, 440 if lean else 462, 715 if lean else 640)
         clear(objects)
         return np.concatenate([closed, opened], axis=1)
 

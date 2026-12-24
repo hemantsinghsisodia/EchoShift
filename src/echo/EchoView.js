@@ -27,6 +27,9 @@ const PASSES = [['depth', -2], ['outline', -1], ['body', 0]];
  * live Echo behind it and leave only the faint ghost. They still come before the lasers, glass and light cones.
  */
 const PREVIEW_PASSES = [['depth', 1], ['outline', 2], ['body', 3]];
+/** Where the badge sits, and the room it keeps above the head's joint when a jump raises the head towards it. */
+const BADGE_HEIGHT = 2.15;
+const BADGE_CLEARANCE = 0.45;
 /** A sphere around every pose of the figure, in metres from its feet, for culling and depth sorting. */
 const BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 1.65);
 
@@ -77,7 +80,7 @@ export class EchoView {
     if (!this.buildRig()) this.buildProcedural();
 
     this.badge = makeBadge(echo.serial, this.look);
-    this.badge.position.y = 2.15;
+    this.badge.position.y = BADGE_HEIGHT;
     this.badge.material.opacity = this.strength;
     // The preview ghost is never updated, so its badge turns to the camera as it is drawn.
     if (this.preview) {
@@ -267,6 +270,13 @@ export class EchoView {
     head.quaternion.multiply(this._pitchQuat);
   }
 
+  /** The figure is solid, so its own head would hide the number: the badge rides up with it. */
+  liftBadge() {
+    if (!this.headBone) return;
+    const top = this.headBone.matrixWorld.elements[13] - this.group.matrixWorld.elements[13];
+    this.badge.position.y = Math.max(BADGE_HEIGHT, top + BADGE_CLEARANCE);
+  }
+
   /** One pose for the timeline ghost. The mixer is not left running. */
   posePreview(sample) {
     this.previewSample = sample;
@@ -293,6 +303,7 @@ export class EchoView {
     this.mixer.timeScale = 0;
     this.mixer.update(0);
     this.applyHead(sample.pitch || 0, null);
+    this.liftBadge();
   }
 
   syncPreview() {
@@ -357,6 +368,7 @@ export class EchoView {
       }
       this.mixer.update(dt);
       this.applyHead(e.pitch, dt);
+      this.liftBadge();
     } else if (this.legs) {
       if (this.head) this.head.rotation.x = e.pitch * 0.6;
       const walking = !frozen && (e.flags & FLAG_WALKING) !== 0 && e.state !== 'holding' && speed > 0.3;

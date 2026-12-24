@@ -6,6 +6,7 @@ import { EchoView } from '../src/echo/EchoView.js';
 import { echoLook } from '../src/echo/EchoMaterial.js';
 import { loadEchoModel, echoModelReady } from '../src/render/EchoModel.js';
 import { createGeometries } from '../src/render/Geometries.js';
+import { FLAG_JUMPING } from '../src/player/Player.js';
 
 /** What the badge paints, so its contrast can be checked without a canvas. */
 const painted = [];
@@ -290,6 +291,28 @@ describe('an Echo view with the rig', () => {
     expect(farthest).toBeGreaterThan(0.8);
     expect(farthest).toBeLessThan(inWorld.radius - 0.25);
     expect(mesh.boundingSphere.equals(sphere)).toBe(true);
+    view.dispose();
+  });
+
+  it('lifts the badge clear of the head when a jump carries the figure up into it', () => {
+    const echo = fakeEcho();
+    const view = new EchoView(echo, geos, {});
+    run(view, 3);
+    expect(view.badge.position.y).toBeCloseTo(2.15, 5);
+    echo.flags = FLAG_JUMPING;
+    const head = new THREE.Vector3();
+    let highest = 0;
+    let clear = Infinity;
+    for (let i = 0; i < 30; i++) {
+      view.update(i / 60, 1, 1 / 60, null);
+      view.group.updateMatrixWorld(true);
+      const y = view.headBone.getWorldPosition(head).y - view.group.position.y;
+      highest = Math.max(highest, y);
+      clear = Math.min(clear, view.badge.position.y - y);
+    }
+    // The jump clip does raise the head into the badge's usual place, and the badge keeps above it.
+    expect(highest).toBeGreaterThan(1.75);
+    expect(clear).toBeGreaterThanOrEqual(0.4);
     view.dispose();
   });
 

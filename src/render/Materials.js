@@ -3,6 +3,9 @@ import { COLORS } from '../core/config.js';
 import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js';
 import { createLabUniforms } from './LabMap.js';
 import { GLOW_PARS, glowApply, applyGlow } from './GlowMap.js';
+import { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH, PLATE_GAP, createPlateLook, platePars, plateColor, PLATE_NORMAL } from './WallPlates.js';
+
+export { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH };
 
 /**
  * Adds procedural panel seams (or the baked surface maps) with a little per-panel tint/roughness variation using
@@ -90,23 +93,29 @@ vec4 labMapAt(vec2 xz) {
   return texture2D(uLabMap, (xz - uLabXform.xy) * uLabXform.zw);
 }`;
 
-/** One wall panel (m): half the height of the mid rail's centre line, so a seam runs under the rail. */
-export const WALL_PANEL = 1.25;
-/** The mid-height rail drawn on the walls (m). Brass trim sits on it, and wall props stay clear of it. */
-export const RAIL = { lo: 2.46, hi: 2.54 };
+/** The mid-height rail on the walls (m). Brass trim sits on it, and wall props stay clear of it. */
+export const RAIL = { lo: 2.43, hi: 2.57 };
+/** The heights of the skirting and the cornice (m). Only a wall taller than CORNICE_ABOVE, up to a ceiling, has a cornice. */
+export const SKIRTING = 0.14;
+export const CORNICE = 0.12;
+export const CORNICE_ABOVE = 3.4;
+/** The walls' steel: skirting, rail, cornice and posts, the painted ones and the real ones (WallSteel) alike. */
+export const WALL_STEEL = 0x6e6a65;
+export const STEEL_ROUGHNESS = 0.45;
+export const STEEL_METALNESS = 0.6;
 
 /**
- * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a charcoal
- * skirting, a brushed-grey rail at mid height, a lower wall a shade darker than the upper and a soft darkening toward
- * the floor. `labBand` is the share of a pixel's footprint that lies inside a band, so a band thinner than a pixel
- * fades instead of breaking into dashes. Benches (and every block) get the charcoal strip alone.
+ * Wall trim drawn in the shader, so it needs no geometry and no ambient occlusion (the Low tier has none): a steel
+ * skirting, rail and cornice, a lower wall a shade darker than the upper and a soft darkening toward the floor.
+ * The real steel stands in front of the painted one (WallSteel), which fills in wherever that is cut away.
+ * `labBand` is the share of a pixel's footprint that lies inside a band, so a band thinner than a pixel fades instead
+ * of breaking into dashes. Benches (and every block) get a charcoal strip alone.
  */
 const TRIM_DECL = {
   wall: `#define LAB_WALL_TRIM
 #define LAB_CORNICE
 varying float vLabTop;
-float labSkirt = 0.0;
-float labRail = 0.0;`,
+float labSteel = 0.0;`,
   base: `#define LAB_BASE_TRIM
 float labSkirt = 0.0;
 float labRail = 0.0;`,
@@ -118,17 +127,18 @@ const TRIM_COLOR = {
         {
           float labFy = max(fwidth(vWPos.y), 1e-4);
           if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
-            labSkirt = labBand(vWPos.y, -1.0, 0.14, labFy);
-            labRail = labBand(vWPos.y, ${RAIL.lo}, ${RAIL.hi}, labFy);
+            labSteel = max(labBand(vWPos.y, -1.0, ${SKIRTING.toFixed(2)}, labFy), labBand(vWPos.y, ${RAIL.lo.toFixed(2)}, ${RAIL.hi.toFixed(2)}, labFy));
             diffuseColor.rgb *= mix(0.79, 1.0, smoothstep(2.44, 2.56, vWPos.y)) * mix(0.7, 1.0, smoothstep(0.0, 0.8, vWPos.y));
-            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
-            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x535456)}, labRail);
+            // Shade just under the rail, so the steel seems to stand off the wall.
+            diffuseColor.rgb *= 1.0 - uPlateFinish.w * smoothstep(${(RAIL.lo - 0.1).toFixed(2)}, ${RAIL.lo.toFixed(2)}, vWPos.y)
+              * (1.0 - smoothstep(${RAIL.lo.toFixed(2)}, ${RAIL.hi.toFixed(2)}, vWPos.y));
             // The cornice where the wall meets the ceiling, with the shade gathered under it. Rooms differ in height,
             // so it hangs from the top of the wall itself (walls lower than a corridor have none).
-            if (vLabTop > 3.4) {
+            if (vLabTop > ${CORNICE_ABOVE.toFixed(2)}) {
               diffuseColor.rgb *= mix(1.0, 0.86, smoothstep(vLabTop - 0.7, vLabTop - 0.1, vWPos.y));
-              diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x615b56)}, labBand(vWPos.y, vLabTop - 0.11, vLabTop + 1.0, labFy));
+              labSteel = max(labSteel, labBand(vWPos.y, vLabTop - ${CORNICE.toFixed(2)}, vLabTop + 1.0, labFy));
             }
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(WALL_STEEL)}, labSteel);
           }
         }`,
   base: `
@@ -216,6 +226,12 @@ const TRIM_SURFACE = `roughnessFactor = mix(mix(roughnessFactor, 0.55, labSkirt)
         normal = normalize(mix(normal, nonPerturbedNormal, max(labSkirt, labRail)));
         #include <lights_physical_fragment>`;
 
+/** The same for the steel painted on the walls. */
+const WALL_STEEL_SURFACE = `roughnessFactor = mix(roughnessFactor, ${STEEL_ROUGHNESS.toFixed(2)}, labSteel);
+        metalnessFactor = mix(metalnessFactor, ${STEEL_METALNESS.toFixed(2)}, labSteel);
+        normal = normalize(mix(normal, nonPerturbedNormal, labSteel));
+        #include <lights_physical_fragment>`;
+
 /**
  * Scales the light that comes straight from the lamps' point lights. The ceiling takes almost none (the lamps sit in
  * it); walls take part, so a light anchor close to one does not burn a hot spot into it; the floor takes no highlight.
@@ -257,12 +273,41 @@ const PANEL_ROLL_OFF = `#include <opaque_fragment>
           }
         }`;
 
+/** The wall's fragment shader: the plates, with one albedo map at most and no normal or ORM map. */
+function patchPlates(shader, { maps, look, gap, decl, paint }) {
+  Object.assign(shader.uniforms, { uPlateEdge: look.edge, uPlateFinish: look.finish });
+  if (maps) shader.uniforms.uAlbedo = { value: maps.albedo };
+  const steel = { postHalf: POST_WIDTH / 2, postPitch: POST_PITCH, railHalf: (RAIL.hi - RAIL.lo) / 2, skirting: SKIRTING, cornice: CORNICE, corniceAbove: CORNICE_ABOVE };
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+        varying vec3 vWPos;
+        varying vec3 vWNorm;
+        ${maps ? 'uniform sampler2D uAlbedo;' : ''}
+        ${platePars(gap)}
+        ${decl}
+        ${PUV_FN}`,
+    )
+    .replace('#include <color_fragment>', `#include <color_fragment>${plateColor({ maps: !!maps, ...steel })}${paint}`)
+    .replace('#include <normal_fragment_maps>', PLATE_NORMAL)
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+        // No roughness map of its own: the constant the cheaper tiers take for a map, and duller in the gaps.
+        roughnessFactor = clamp(roughnessFactor * 0.88 + labSeam * 0.3, 0.04, 1.0);`,
+    );
+}
+
 /**
- * Options: `seamWidth` (m); `trim` 'wall' (skirting, rail, cornice) or 'base' (a bench's charcoal strip); `lab` the lab
- * map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it (all but the
- * ceiling also take the coloured glow, see GlowMap); `direct` the share of the point lights' light it takes.
+ * Options: `seamWidth` (m); `trim` 'wall' (plates in place of square panels, see WallPlates, with skirting, rail and
+ * cornice; `seamDark` and `vary` then start the live look in userData.look) or 'base' (a bench's charcoal strip); `lab`
+ * the lab map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it (all
+ * but the ceiling also take the coloured glow, see GlowMap); `direct` the share of the point lights' light it takes.
  */
 export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, vary = 0.03, trim = null, lab = null, contact = null, direct = null } = {}) {
+  const plates = trim === 'wall';
+  if (plates) mat.userData.look = createPlateLook(seamDark, vary);
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
     // Appended to the colour chunk, the common chunk and just before the material is assembled.
@@ -272,8 +317,8 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     const glows = !!lab && (contact === 'floor' || contact === 'upright');
     const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
     if (highlight) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', NO_HIGHLIGHT);
-    const paint = `${seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
-    if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', TRIM_SURFACE);
+    const paint = `${plates ? '' : seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
+    if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', plates ? WALL_STEEL_SURFACE : TRIM_SURFACE);
     if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', PANEL_ROLL_OFF);
     // Before the lamps' reflection, which the tint must not colour.
@@ -288,6 +333,10 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     const varyings = `${PANEL_VARYINGS}${trim === 'wall' ? '\nvarying float vLabTop;' : ''}${glows ? '\nvarying float vLabStatic;' : ''}`;
     const world = `${PANEL_WORLD}${trim === 'wall' ? CORNICE_VERTEX : ''}${glows ? STATIC_VERTEX : ''}`;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', varyings).replace('#include <worldpos_vertex>', world);
+    if (plates) {
+      patchPlates(shader, { maps, look: mat.userData.look, gap: seamWidth, decl, paint });
+      return;
+    }
     if (!maps) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform vec2 uPanel;
@@ -412,7 +461,7 @@ ${decl}`)
     // The metalness channel of the ORM map is 1 everywhere and there is no emissive map, so neither is read.
   };
   mat.customProgramCacheKey = () =>
-    `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${lab ? `${contact}-` : ''}` +
+    `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${plates ? 'plates-' : ''}${lab ? `${contact}-` : ''}` +
     `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex15' : 'flat8'}`;
   return mat;
 }
@@ -430,7 +479,9 @@ export const LAMP_GLOW = 3;
  */
 const SURFACES = {
   floor: { flat: 0xa89f96, tint: 0xaea7a0 },
-  wall: { flat: 0xcbc2b4, tint: 0xdbd6d2 },
+  // The plates' texture has no seams in it and their drawn gaps are narrower, so their tint is a little lower than the
+  // albedo alone would ask for: the wall stays as bright on average.
+  wall: { flat: 0xc9c0b2, tint: 0xd7d2ce },
   ceiling: { flat: 0xb8ada0, tint: 0xc6bdb3 },
   block: { flat: 0xaaa293, tint: 0xb7b2a3 },
 };
@@ -541,10 +592,10 @@ export function createMaterials(tier = null) {
       surface('floor', lit({ metalness: 0.05, roughness: 0.36, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
       2, 2, 0.6, { seamWidth: 0.018, lab, contact: 'floor', direct: { diffuse: 0.75, specular: 0 } },
     ),
-    // Warm off-white ceramic. Matte, and lit mostly from all around: the point lights alone made hot spots.
+    // Warm off-white ceramic plates (WallPlates). Matte, and lit mostly from all around: the point lights alone made hot spots.
     wall: applyPanels(
       surface('wall', lit({ metalness: 0, roughness: 0.85, envMapIntensity: 1.0 }, { clearcoat: (tier?.wallClearcoat ?? 0.25) * 0.4, clearcoatRoughness: 0.4 })),
-      WALL_PANEL, WALL_PANEL, 0.8, { seamWidth: 0.028, vary: 0.04, trim: 'wall', lab, contact: 'upright', direct: { diffuse: 0.15, specular: 0.08 } },
+      WALL_PANEL, WALL_PANEL, 0.8, { seamWidth: PLATE_GAP, vary: 0.05, trim: 'wall', lab, contact: 'upright', direct: { diffuse: 0.15, specular: 0.08 } },
     ),
     ceiling: applyPanels(
       surface('ceiling', new THREE.MeshStandardMaterial({ metalness: 0, roughness: 0.85, envMapIntensity: 0.8 })),
@@ -578,9 +629,11 @@ export function createMaterials(tier = null) {
     cyan: glow(COLORS.cyan, 1.8),
     off: glow(0x1a2233, 1),
   };
+  // The walls' real steel (WallSteel): rails, posts, skirting and cornice in one mesh, its chamfers lit by vertex colour.
+  m.steel = litMaterial({ color: WALL_STEEL, metalness: STEEL_METALNESS, roughness: STEEL_ROUGHNESS, envMapIntensity: 0.9, vertexColors: true });
   setPanelDetail(m, tier);
   // Posts, plinths and doors stand in the coloured light too.
-  for (const key of ['metal', 'metalDark', 'door']) applyGlow(m[key], lab);
+  for (const key of ['metal', 'metalDark', 'door', 'steel']) applyGlow(m[key], lab);
   m.neon.userData.baseColor = m.neon.color.clone();
   m.lamp.userData.baseColor = m.lamp.color.clone();
   m.lab = lab;

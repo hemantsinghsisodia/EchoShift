@@ -6,7 +6,7 @@ No backend. The geometry, shaders, music and sound effects are generated in code
 
 ## The look
 
-A bright laboratory, after the pictures in `docs/concepts/`: warm off-white ceramic walls, a light grey floor, large soft ceiling light panels, charcoal frames and small brass details. An Echo is a nearly solid armoured hologram, in a shade of blue or violet, with its number over its head. The Hunter is a charcoal bladed bud that opens when it has something. Menus and HUD sit on dark panels, so their text stays readable over the pale rooms.
+A bright laboratory, after the pictures in `docs/concepts/`: walls of big warm off-white ceramic plates of mixed widths, with bevelled edges and bolted corners, set between raised steel rails and posts held by brass clamps; a light grey floor, large soft ceiling light panels, charcoal frames and small brass details. An Echo is a nearly solid armoured hologram, in a shade of blue or violet, with its number over its head. The Hunter is a charcoal bladed bud that opens when it has something. Menus and HUD sit on dark panels, so their text stays readable over the pale rooms.
 
 Because the rooms are pale, colour carries meaning, and nothing you have to read is drawn with additive light, which washes out on white:
 
@@ -60,7 +60,7 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 
 | Tier | What you get |
 | --- | --- |
-| Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, one afterimage behind a moving Echo (two from Medium up), and a CSS filter for corruption glitches. |
+| Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief (and no wall bolts), thinner decor and no rail studs (the brass clamps on the posts stay), no ambient occlusion, shadows or atmosphere, one afterimage behind a moving Echo (two from Medium up), and a CSS filter for corruption glitches. |
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
 | High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, and clear-coated (physical) metal, floor and block materials. |
 | Ultra | Everything in High plus 4x MSAA on the scene (thin vent slats and lamp frames stay whole), two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, drawn out into a soft upright streak, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). The white of the mirror image is held back and its colour is not, so pale walls stay soft while lasers and strips read clearly. |
@@ -70,6 +70,7 @@ Notes:
 
 - Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the number of Echo afterimages, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
 - Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so they fade out with distance instead of breaking into dashes, also below Ultra, where SMAA is the only anti-aliasing.
+- The walls are drawn two ways. The plates, their bevels, seams and bolts are in the wall shader, in world metres (`render/WallPlates.js`): one plate per 2.5 m up to the rail and 1.25 m rows above it, each 2.5 m cell either one plate or two halves, all box-filtered so they fade with distance instead of dashing; High and Ultra also tilt the shading across the bevels. The rails, posts (every 5 m), skirting and cornice are real geometry on every tier (`render/WallSteel.js`), one mesh and one draw call, cut round doors, signs, props and anything else against the wall; the shader paints the same steel underneath. Nothing about it collides. With `?debug=1` the look can be tuned live in `__echoDebug.game.view.mats.wall.userData.look`: `edge` is the bevel's top, bottom and side strength and the seam darkness; `finish` is the tone variation between plates, bolt strength, bevel tilt and the shade under the rail.
 - On every tier, lasers, plates, energy nodes, furnaces and lit bench edges colour the floor, walls, door frames and props around them. It is a top-down glow map (`render/GlowMap.js`) that the surface shaders read, with walls and benches casting shadows in it, worked out at the height of the floor, bench top or deck under each point, so no extra lights are drawn.
 - All lit surfaces share a baked, per-room environment map for reflections. The lab is bright (white walls, pale floor, ceiling lamps), so colour carries meaning: lasers, plates and objectives are saturated HDR colours drawn with normal blending, and their emissives drive the bloom.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
@@ -127,7 +128,7 @@ corruption: [{ cycle: 2, at: 18.5, echo: 1, type: 'stare' }],
 | Folder | What is in it |
 | --- | --- |
 | `public/models/` | `lab_kit.glb` (doors, plates, consoles, laser posts, energy nodes, wall trim and props), `echo.glb` (the Echo's suit, skeleton and animations) and `hunter.glb` |
-| `public/textures/` | Baked floor, wall and ceiling maps (albedo, normal and occlusion-roughness-metal), each at 1k and 512px |
+| `public/textures/` | Baked floor, wall and ceiling maps (albedo, normal and occlusion-roughness-metal; the wall set is now worn by the benches), and the wall plates' albedo (`plate_albedo`, the one texture the walls read), each at 1k and 512px |
 | `docs/concepts/` | The concept pictures the look is built from |
 | `tools/` | The scripts that make the models and textures |
 
@@ -137,7 +138,7 @@ Everything in `public/` is made by those scripts, so it can be rebuilt after a c
 blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
 blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
 blender --background --factory-startup --python tools/build_hunter.py    # the Hunter; also takes -- --preview DIR
-python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
+python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures (or name kinds: floor wall ceiling plate)
 ```
 
 ## Project structure
@@ -152,7 +153,7 @@ src/
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), GlowMap (coloured light around lasers, plates and nodes), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, RoomTrim, LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), GlowMap (coloured light around lasers, plates and nodes), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, WallPlates (the walls' plate layout and shader), WallSteel (rails, posts, skirting, cornice), RoomTrim (brass studs, clamps, roundels, brackets), Conduits (where the floor wires run), LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
   ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks

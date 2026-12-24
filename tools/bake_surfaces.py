@@ -1,11 +1,13 @@
 """Bakes the tiling wall, floor and ceiling maps from the concept images.
 
-Developer tool only (needs Pillow and NumPy). Run from the repo root:
+Developer tool only (needs Pillow and NumPy). Run from the repo root, for every kind or only the ones named:
 
-    python tools/bake_surfaces.py
+    python tools/bake_surfaces.py [floor] [wall] [ceiling] [plate]
 
 Each concept image shows four quarter panels with the seam cross in the middle. Shifted by half in both axes the
-seams land on the tile edges, so one image is exactly one panel. Exits non-zero if any map would not tile.
+seams land on the tile edges, so one image is exactly one panel. The walls' plates are the exception: their shader
+draws the seams, bevels and bolts (WallPlates.js), so `plate` is an albedo of the plain ceramic alone, put together
+from the wall image's quarter panels. Exits non-zero if any map would not tile.
 """
 
 import sys
@@ -19,6 +21,9 @@ SOURCE = ROOT / 'docs' / 'concepts'
 OUTPUT = ROOT / 'public' / 'textures'
 SIZE = 1024
 KINDS = ('floor', 'wall', 'ceiling')
+# The parts (from, to) of the wall image, the same across and down, that are plain ceramic: clear of the dark rim,
+# the seam cross, the four bolts and the chips along the seams. Their four crossings make the plate tile.
+PLATE_CROPS = ((24, 552), (700, 1228))
 
 # Ceiling light slots and vents in the source image (x0, y0, x1, y1), and how far down the same half the clean
 # ceiling that replaces them is. The lamps are geometry in the game, and the vents become parts in a later step.
@@ -163,6 +168,25 @@ def albedo_map(kind):
     return np.clip(match_edges(resize_wrapped(img, SIZE)), 0, 255)
 
 
+def plate_albedo():
+    img = np.asarray(Image.open(SOURCE / 'wall-surface.webp').convert('RGB'), np.float64)
+    crops = [[img[y0:y1, x0:x1].copy() for x0, x1 in PLATE_CROPS] for y0, y1 in PLATE_CROPS]
+    middle = np.median(np.array(crops).reshape(-1, 3), axis=0)
+    for crop in (c for row in crops for c in row):
+        crop += middle - np.median(crop.reshape(-1, 3), axis=0)
+        # A few flecks are the ceramic's own; a seam or a bolt is thousands of dark texels.
+        if (np.abs(luminance(crop) - luminance(middle)) > 22).sum() > 150:
+            sys.exit('plate: a seam or a bolt is inside a crop')
+    tile = flatten_drift(np.concatenate([np.concatenate(row, axis=1) for row in crops], axis=0))
+    # Rolled by a quarter, the four joins lie inside the tile and its edges inside a crop, so only the joins need hiding.
+    half = tile.shape[0] // 2
+    tile = np.roll(tile, shift=(half // 2, half // 2), axis=(0, 1))
+    for join in (half // 2, half + half // 2):
+        tile = crossfade_column(tile, join)
+        tile = crossfade_column(tile.transpose(1, 0, 2), join).transpose(1, 0, 2)
+    return np.clip(resize_wrapped(tile, SIZE), 0, 255)
+
+
 def edge_distance():
     """Texel distance of every texel from the nearest tile edge, per axis."""
     d = np.minimum(np.arange(SIZE) + 0.5, SIZE - np.arange(SIZE) - 0.5)
@@ -245,7 +269,21 @@ def check_tiling(path):
     return failures
 
 
+def bake_plate():
+    albedo = plate_albedo()
+    failures = []
+    for size, data in zip(('1k', '512'), (albedo, halve(albedo))):
+        path = OUTPUT / f'plate_albedo_{size}.webp'
+        Image.fromarray(to_bytes(data)).save(path, 'WEBP', quality=95, method=6)
+        failures += check_tiling(path)
+    mean = albedo.reshape(-1, 3).mean(0)
+    print(f'plate: albedo mean ({mean[0]:.0f}, {mean[1]:.0f}, {mean[2]:.0f})')
+    return failures
+
+
 def bake(kind):
+    if kind == 'plate':
+        return bake_plate()
     albedo = albedo_map(kind)
     # Found on the full-strength bolts: faded ones are too faint to pick out.
     bolts = find_bolts(albedo) if kind == 'wall' else []
@@ -279,8 +317,12 @@ def bake(kind):
 
 
 def main():
+    every = KINDS + ('plate',)
+    wanted = sys.argv[1:] or every
+    if any(kind not in every for kind in wanted):
+        sys.exit(f'unknown kind: pick from {", ".join(every)}')
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    failures = [f for kind in KINDS for f in bake(kind)]
+    failures = [f for kind in wanted for f in bake(kind)]
     total = sum(p.stat().st_size for p in OUTPUT.glob('*.webp'))
     print(f'public/textures: {total / 1024:.0f} KB')
     for failure in failures:

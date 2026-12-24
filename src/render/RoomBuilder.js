@@ -6,6 +6,8 @@ import { NO_REFLECTION_LAYER } from './FloorReflector.js';
 import { ceilingPanels, clearOfWalls, corridorLamp } from './CeilingPanels.js';
 import { bakeLabMap, useLabMap } from './LabMap.js';
 import { accentColors } from './ViewParts.js';
+import { buildWallSteel } from './WallSteel.js';
+import { labAreas } from './RoomTrim.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -229,6 +231,8 @@ export function buildLabGeometry(sim, mats, geos) {
     neon: neon.build(geos.box, mats.neon),
     fixtures: fixtures.build(geos.box, mats.metalDark),
     lamps: lamps.build(geos.box, mats.lamp),
+    // Rails, posts, skirting and cornice, in one mesh. Drawn only: the walls' collision boxes are all there is to touch.
+    steel: buildWallSteel(labAreas(sim.rooms, sim.corridors), mats.steel),
   };
   useLabMap(mats.lab, bakeLabMap(sim.rooms, sim.corridors));
   if (glass.items.length) {

@@ -53,9 +53,10 @@ const dirSize = (dir) => fs.readdirSync(dir).reduce((sum, f) => sum + fs.statSyn
 
 describe('surface textures', () => {
   it('ships every surface map it loads, and no unused ones', () => {
-    expect(Object.keys(KINDS).sort()).toEqual(['ceiling', 'floor', 'wall']);
+    expect(Object.keys(KINDS).sort()).toEqual(['ceiling', 'floor', 'plate', 'wall']);
     for (const [kind, maps] of Object.entries(KINDS)) {
-      expect(maps, kind).toEqual(['albedo', 'normal', 'orm']);
+      // The walls' plates read their colour alone; the benches still take the whole wall set.
+      expect(maps, kind).toEqual(kind === 'plate' ? ['albedo'] : ['albedo', 'normal', 'orm']);
       for (const map of maps) {
         for (const size of ['1k', '512']) {
           const file = `public/textures/${kind}_${map}_${size}.webp`;
@@ -422,7 +423,9 @@ describe('depth on the pale surfaces', () => {
       for (const maps of [false, true]) {
         const mats = createMaterials(tier);
         for (const key of ['wall', 'floor', 'ceiling', 'block']) {
-          expect(fragmentOf(mats[key], maps), `${tier.name} ${key} seams`).toContain('labSeamAxis(puv.x');
+          // The walls' plates have their own seams, of mixed widths (WallPlates).
+          const seams = key === 'wall' ? 'labSeamU(puv.x)' : 'labSeamAxis(puv.x';
+          expect(fragmentOf(mats[key], maps), `${tier.name} ${key} seams`).toContain(seams);
         }
         for (const key of ['wall', 'floor', 'block']) {
           expect(fragmentOf(mats[key], maps), `${tier.name} ${key} contact`).toContain('labMapAt(');

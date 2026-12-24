@@ -5,6 +5,8 @@ export const KINDS = {
   floor: ['albedo', 'normal', 'orm'],
   wall: ['albedo', 'normal', 'orm'],
   ceiling: ['albedo', 'normal', 'orm'],
+  // The walls' plates: their shader draws the seams, bevels and bolts, so the ceramic's colour is all they read.
+  plate: ['albedo'],
 };
 
 let black = null;
@@ -36,7 +38,7 @@ function loadTexture(url, srgb, anisotropy) {
 }
 
 /**
- * Loads the baked floor, wall and ceiling sets. `quality` 'low' uses the 512 maps; `anisotropy` is the tier's filtering level
+ * Loads the baked floor, wall, ceiling and plate sets. `quality` 'low' uses the 512 maps; `anisotropy` is the tier's filtering level
  * (8x on every surface map is a visible share of the frame on an integrated GPU, the grazing floor angles cost most).
  * Resolves to null if any file fails, so the flat panel materials stay in place.
  */
@@ -57,6 +59,7 @@ export function loadLabSurfaces(quality = 'high', anisotropy = quality === 'low'
         floor: { emissive: blackEmissive() },
         wall: { emissive: blackEmissive() },
         ceiling: { emissive: blackEmissive() },
+        plate: { emissive: blackEmissive() },
       };
       for (const [kind, map, tex] of loaded) pack[kind][map] = tex;
       return pack;

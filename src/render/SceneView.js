@@ -380,7 +380,7 @@ export class SceneView {
     if (!pack) return;
     const bind = [
       [this.mats.floor, pack.floor],
-      [this.mats.wall, pack.wall],
+      [this.mats.wall, pack.plate],
       [this.mats.ceiling, pack.ceiling],
       [this.mats.block, pack.wall],
     ];
@@ -393,7 +393,7 @@ export class SceneView {
     this.setKit(createPropKit(gltf));
     if (this.kit && !this.trim) {
       // The lowest tier keeps the roundels and brackets, which read across a room, and drops the small studs.
-      this.trim = buildTrim(this.kit, this.kitMaterial, this.sim.rooms, { studs: quality !== 'low' });
+      this.trim = buildTrim(this.kit, this.kitMaterial, this.sim.rooms, { studs: quality !== 'low', corridors: this.sim.corridors });
       if (this.trim) this.scene.add(this.trim);
     }
     if (this.decor) return;

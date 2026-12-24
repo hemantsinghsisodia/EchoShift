@@ -13,6 +13,7 @@ import { createKitMaterial } from './PropKit.js';
 import { kitFor, kitMesh, merge, mesh, placed } from './ViewParts.js';
 import { LaserView } from './LaserViews.js';
 import { FurnaceView, NodeView } from './EnergyViews.js';
+import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
 
 export { createNodeConeMaterials } from './EnergyViews.js';
 
@@ -372,33 +373,19 @@ class WireView {
   constructor(room, { mats, geos }) {
     this.mats = mats;
     this.group = new THREE.Group();
-    this.links = [];
-    for (const target of room.objects) {
-      for (const ref of target.condRefs) {
-        const sources = ref === 'room.complete' ? room.nodes.filter((n) => n.objective) : [room.byId[ref]];
-        for (const src of sources) {
-          if (!src || src === target) continue;
-          this.links.push({ src, segs: this.build(src.pos, target.pos, geos) });
-        }
-      }
-    }
+    this.links = conduitRoutes(room).map(({ src, legs }) => ({ src, segs: this.build(legs, geos) }));
   }
 
-  build(a, b, geos) {
+  build(legs, geos) {
     const y = 0.012;
-    const w = 0.07;
-    const segs = [];
-    const add = (x0, z0, x1, z1) => {
+    const w = CONDUIT_WIDTH;
+    return legs.map(([x0, z0, x1, z1]) => {
       const len = Math.hypot(x1 - x0, z1 - z0);
-      if (len < 0.05) return;
       const m = mesh(geos.box, this.mats.wireOff, x1 !== x0 ? len + w : w, 0.01, z1 !== z0 ? len + w : w);
       m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
       this.group.add(m);
-      segs.push(m);
-    };
-    add(a.x, a.z, b.x, a.z);
-    add(b.x, a.z, b.x, b.z);
-    return segs;
+      return m;
+    });
   }
 
   update() {

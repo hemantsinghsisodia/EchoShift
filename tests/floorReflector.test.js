@@ -207,15 +207,21 @@ describe('floor reflection shader patch', () => {
 
   it('does not sample the soft normal on materials that did not opt in (walls, ceilings, blocks)', () => {
     const mats = createMaterials(TIERS.ultra);
-    mats.wall.userData.surfaceMaps = { albedo: null, normal: null, orm: null, emissive: null };
-    const shader = {
-      uniforms: {},
-      vertexShader: THREE.ShaderLib.physical.vertexShader,
-      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    const fragmentOf = (mat) => {
+      mat.userData.surfaceMaps = { albedo: null, normal: null, orm: null, emissive: null };
+      const shader = {
+        uniforms: {},
+        vertexShader: THREE.ShaderLib.physical.vertexShader,
+        fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+      };
+      mat.onBeforeCompile(shader, null);
+      return shader.fragmentShader;
     };
-    mats.wall.onBeforeCompile(shader, null);
-    expect(mats.wall.defines?.LAB_REFL_TILT).toBeUndefined();
-    expect(shader.fragmentShader).toContain('#ifdef LAB_REFL_TILT');
+    for (const key of ['wall', 'ceiling', 'block']) expect(mats[key].defines?.LAB_REFL_TILT, key).toBeUndefined();
+    for (const key of ['ceiling', 'block']) expect(fragmentOf(mats[key]), key).toContain('#ifdef LAB_REFL_TILT');
+    // The walls' plates have no normal map at all, so there is nothing for them to soften.
+    const wall = fragmentOf(mats.wall);
+    for (const gone of ['uSurfNormal', 'LAB_TILT_BLUR', 'labReflTilt']) expect(wall).not.toContain(gone);
   });
 
   it('still compiles the reflection on a flat (no surface maps) floor, with no tilt', () => {

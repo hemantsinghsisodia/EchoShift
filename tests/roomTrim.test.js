@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { roomTrim, buildTrim, TRIM_PARTS } from '../src/render/RoomTrim.js';
+import { roomTrim, corridorTrim, roomArea, buildTrim, TRIM_PARTS } from '../src/render/RoomTrim.js';
+import { wallSteel } from '../src/render/WallSteel.js';
 import { createPropKit, createKitMaterial } from '../src/render/PropKit.js';
 import { KIT_CATALOG, planDecor, buildDecor, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
 import { SceneNormalPass } from '../src/render/PostFX.js';
@@ -26,9 +27,10 @@ beforeAll(async () => {
   sim = new Simulation();
 });
 
-/** The space a piece of trim takes: its back on the face, `n` pointing out of it. */
+/** The space a piece of trim takes: its back on the face, `n` pointing out of it. A clamp is a scaled-up stud. */
 function trimBox(item) {
-  const { w, h, d } = TRIM_PARTS[item.name];
+  const { d, ...face } = TRIM_PARTS[item.name];
+  const [w, h] = [face.w * (item.scale ?? 1), face.h * (item.scale ?? 1)];
   const [nx, nz] = item.n;
   const hx = nx ? d / 2 : w / 2;
   const hz = nz ? d / 2 : w / 2;
@@ -122,22 +124,37 @@ describe('brass trim', () => {
       const keep = coverables(room);
       for (const item of roomTrim(room)) {
         total++;
-        for (const k of keep) expect(hits(trimBox(item), k), `${room.cfg.name}: ${item.name} at ${item.x},${item.y},${item.z} over ${k.what}`).toBe(false);
+        for (const k of keep) {
+          // A post and its clamps carry on up the wall over a pit; only the skirting stops there.
+          if (item.clamp && k.what === 'pit') continue;
+          expect(hits(trimBox(item), k), `${room.cfg.name}: ${item.name} at ${item.x},${item.y},${item.z} over ${k.what}`).toBe(false);
+        }
       }
     }
     expect(total).toBeGreaterThan(100);
   });
 
-  it('sits flat on a face that can be seen from inside its room', () => {
+  it('sits flat on a face that can be seen from inside its room, or on the steel that stands on that face', () => {
     for (const room of sim.rooms) {
       const solids = solidsOf(room);
       const b = room.bounds;
+      const runs = wallSteel(roomArea(room));
       for (const item of roomTrim(room)) {
         const [nx, nz] = item.n;
         const where = `${room.cfg.name}: ${item.name} at ${item.x},${item.y},${item.z}`;
         expect(Math.sin(item.rotY), where).toBeCloseTo(nx);
         expect(Math.cos(item.rotY), where).toBeCloseTo(nz);
-        expect(solids.some((s) => inside(s, item.x - nx * 0.01, item.y, item.z - nz * 0.01)), `${where} backed`).toBe(true);
+        // The run it sits on the front of, if it stands off the wall.
+        const along = nx ? item.z : item.x;
+        const plane = nx ? item.x : item.z;
+        const steel = runs.find(
+          (r) =>
+            String(r.n) === String(item.n) &&
+            Math.abs(r.at + (nx + nz) * r.depth - plane) < 1e-6 &&
+            along > r.from && along < r.to && item.y > r.y0 && item.y < r.y1,
+        );
+        const back = (steel?.depth ?? 0) + 0.01;
+        expect(solids.some((s) => inside(s, item.x - nx * back, item.y, item.z - nz * back)), `${where} backed`).toBe(true);
         const fx = item.x + nx * 0.05;
         const fz = item.z + nz * 0.05;
         expect(solids.some((s) => inside(s, fx, item.y, fz)), `${where} buried`).toBe(false);
@@ -146,12 +163,14 @@ describe('brass trim', () => {
     }
   });
 
-  it('studs the rail at every second seam', () => {
+  it('studs the rail at every second seam, and clamps the posts where they cross it and the seam above', () => {
     for (const room of sim.rooms) {
       for (const item of roomTrim(room).filter((i) => i.name === 'trim_stud')) {
-        expect(item.y).toBeCloseTo(2.5);
+        if (item.clamp) expect([2.5, 3.75]).toContain(item.y);
+        else expect(item.y).toBeCloseTo(2.5);
         const along = item.n[0] ? item.z : item.x;
-        expect(Math.abs(along / 2.5 - Math.round(along / 2.5))).toBeLessThan(1e-6);
+        const pitch = item.clamp ? 5 : 2.5;
+        expect(Math.abs(along / pitch - Math.round(along / pitch))).toBeLessThan(1e-6);
       }
     }
   });
@@ -184,17 +203,26 @@ describe('brass trim', () => {
     for (const item of brackets) expect(item.y + 0.06).toBeLessThanOrEqual(0.16);
   });
 
-  it('draws the whole lab trim in three calls, and drops the studs on Low', () => {
+  it('draws the whole lab trim in three calls, and on Low drops the studs but keeps the clamps', () => {
     const material = createKitMaterial();
-    const full = buildTrim(kit, material, sim.rooms);
+    const options = { corridors: sim.corridors };
+    const full = buildTrim(kit, material, sim.rooms, options);
     expect(full.children).toHaveLength(3);
     for (const mesh of full.children) {
       expect(mesh.isInstancedMesh).toBe(true);
       expect(mesh.material).toBe(material);
       expect(mesh.count).toBeGreaterThan(0);
     }
-    const low = buildTrim(kit, material, sim.rooms, { studs: false });
-    expect(low.children.map((m) => m.name).sort()).toEqual(['trim_bracket', 'trim_roundel']);
+    const low = buildTrim(kit, material, sim.rooms, { ...options, studs: false });
+    expect(low.children.map((m) => m.name).sort()).toEqual(['trim_bracket', 'trim_roundel', 'trim_stud']);
+    const items = [...sim.rooms.flatMap(roomTrim), ...sim.corridors.flatMap((c) => corridorTrim(c, sim.rooms))];
+    const clamps = items.filter((i) => i.clamp).length;
+    const studs = low.getObjectByName('trim_stud');
+    expect(studs.count).toBe(clamps);
+    expect(full.getObjectByName('trim_stud').count).toBe(items.filter((i) => i.name === 'trim_stud').length);
+    const m = new THREE.Matrix4();
+    studs.getMatrixAt(0, m);
+    expect(new THREE.Vector3().setFromMatrixScale(m).x * 0.11).toBeCloseTo(0.21);
   });
 });
 
@@ -225,7 +253,8 @@ describe('cheaper panels', () => {
     for (const key of PANELS) {
       const fragment = fragmentOf(createMaterials(TIERS.high)[key]);
       expect(fragment, key).not.toContain('textureGrad(uEmissive');
-      expect(fragment.match(/textureGrad\(uOrm/g), key).toHaveLength(1);
+      // The walls' plates read their colour alone.
+      expect(fragment.match(/textureGrad\(uOrm/g) ?? [], key).toHaveLength(key === 'wall' ? 0 : 1);
     }
   });
 

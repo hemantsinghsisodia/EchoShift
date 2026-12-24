@@ -45,7 +45,7 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 
 | Tier | What you get |
 | --- | --- |
-| Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, and a CSS filter for corruption glitches. |
+| Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, one afterimage behind a moving Echo (two from Medium up), and a CSS filter for corruption glitches. |
 | Medium | SMAA, half-res SSAO, bloom, 1k textures, soft volumetric light shafts, lit dust and height fog, the GPU corruption effect and the per-room colour grade. |
 | High | The desktop default. Half-res SSAO, one shadow-casting key light per room, god rays in the escape chamber and the reactor, lens dirt, film grain, chromatic aberration, and clear-coated (physical) metal, floor and block materials. |
 | Ultra | Everything in High plus two shadow-casting key lights with 1024px maps, a 2x pixel-ratio cap, refractive (transmissive) glass, and a half-resolution **planar reflection** of the room on the floors, blurred by roughness and rippled by the panel normal map (panel grooves fade toward flat as they narrow below a few pixels, from Medium up, so they do not break into dashes). |
@@ -53,7 +53,7 @@ Open Settings and pick a **Graphics** option. The choice is saved in `localStora
 
 Notes:
 
-- Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
+- Tier changes apply live to pixel ratio, post-processing, shadows, god rays and the floor reflection. Texture size, decor density, the number of Echo afterimages, the shadow-light count and the material model (standard vs physical, glass transmission) are fixed at load, so reload after changing the tier to get them.
 - Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so with SMAA as the only anti-aliasing they fade out with distance instead of breaking into dashes.
 - All lit surfaces share a baked, per-room environment map for reflections. The lab is bright (white walls, pale floor, ceiling lamps), so colour carries meaning: lasers, plates and objectives are saturated HDR colours drawn with normal blending, and their emissives drive the bloom.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
@@ -168,11 +168,12 @@ It prints `console.table`s and returns the numbers as JSON (also in `window.__ec
 
 ## Credits
 
-The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so both can be rebuilt after a change:
+The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props), the Echo's suit (`public/models/echo.glb`) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so all of them can be rebuilt after a change:
 
 ```bash
 blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
+blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
 python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
 ```
 
-The Echo is the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html) (`public/models/echo.glb`). CC0 does not require credit; this line is here so the source of the model is clear.
+The Echo's skeleton and animations are those of the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html); the suit on them is this repo's own. CC0 does not require credit; this line is here so the source of the model is clear.

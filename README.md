@@ -2,7 +2,7 @@
 
 A first-person puzzle game built with Three.js. Everything you do is recorded, and every 15 seconds an **Echo** of you appears and repeats those exact actions. Cooperate with your past selves to get through 8 laboratory rooms and escape.
 
-No backend. The geometry, shaders, music and sound effects are generated in code; the Echo character and the lab props are GLB models, and the floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Credits).
+No backend. The geometry, shaders, music and sound effects are generated in code; the Echo, the Hunter and the lab props are GLB models, and the floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Credits).
 
 ## Requirements
 
@@ -95,7 +95,7 @@ Rooms opt into abilities with `abilities: ['swap', 'freeze']` in their config. N
 
 ## Phase 2 mechanics
 
-- **Echo Hunter (room 6):** a slow sentinel that hunts moving Echoes. Sprinting, jumping and retracing an older Echo's route make a recording louder. A still or frozen Echo is silent. The Hunter can destroy Echoes and resets the room if it catches you.
+- **Echo Hunter (room 6):** a slow sentinel that hunts moving Echoes. Sprinting, jumping and retracing an older Echo's route make a recording louder. A still or frozen Echo is silent. The Hunter can destroy Echoes and resets the room if it catches you. It looks like what it is doing: on patrol it is a closed black bud with one red slit, and the rings that close in on the floor around it mark how near you can come on foot (3 m) before it hears you; sprinting carries further (8 m). When it has something, the rings go and its eight blades snap open around a white-hot lens, turned toward its prey. If the noise stops, the blades fall part of the way shut and twitch while it searches. The blades fold in where a wall, door or laser is too close.
 - **Timeline editing (room 7):** press T to pause and edit the newest Echo. Delete skips 2 seconds, Freeze holds it for 2 seconds, Reverse runs a 2-second section backward, and Restart jumps back to the selected timestamp. Rooms limit which edits exist and how many times they can be used.
 - **Echo corruption (room 8):** rare authored and deterministic Paradox-driven visual glitches. Some authored glitches can briefly pause an Echo or repeat a press; random glitches never change puzzle outcomes.
 
@@ -119,7 +119,7 @@ src/
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), RoomBuilder (instanced geometry), ObjectViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), ObjectViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
   ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks
@@ -168,11 +168,12 @@ It prints `console.table`s and returns the numbers as JSON (also in `window.__ec
 
 ## Credits
 
-The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props), the Echo's suit (`public/models/echo.glb`) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so all of them can be rebuilt after a change:
+The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props), the Echo's suit (`public/models/echo.glb`), the Hunter (`public/models/hunter.glb`, modelled from the pictures in `docs/concepts/`) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so all of them can be rebuilt after a change:
 
 ```bash
 blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
 blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
+blender --background --factory-startup --python tools/build_hunter.py    # the Hunter; also takes -- --preview DIR
 python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
 ```
 

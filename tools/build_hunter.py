@@ -6,10 +6,10 @@ Developer tool only (needs Blender 5.2). Run from the repo root:
 
 The file holds one node per moving part, all in the game's axes (front = -Z), origin on the floor under the Hunter:
 
-    core                the drum: iris rings, lens, arm sockets, the flank linkages, side cheeks and armoured back
+    core                the drum: iris rings, lens, arm sockets, the flank linkages and armoured back
     blade_0 .. blade_7  clockwise from the top right as seen from the front; origin at the hinge, geometry closed
-    shutter_0, _1       the upper and lower plates that fill the front of the bud under the blades' tips
-    fin_0, _1           keel plates in the bud's middle plane, so that no light shows through its flank
+    shutter_0, _1       the upper and lower halves of the closed face's middle, inboard of the front blades' edges
+    fin_0 .. fin_3      the flank plates between a front and a rear blade, clockwise from the top right
     tail_0 .. tail_6    vertebrae from top to tip, each parented to the one above, origin at its joint
 
 A node that turns carries `extras.open`, the quaternion [x, y, z, w] of its open (or, for the tail, curled) pose;
@@ -24,6 +24,10 @@ blades lie on an almond-shaped shell. Open, each is turned about a hinge. Its ou
 open, traced from the picture; every point is then carried back through that turn onto the shell, so the same rigid
 plate fits both. The turns and hinges were solved so that the front blades' red edges land on x = 0 and every blade
 shows its inner face when open.
+
+Closed, the front is one skin, laid out from the front and cut along the front blades' edges between the blades and the
+shutters, so that no seam shows. The flank plates carry the outline and its layered tips. Open, the shutters are inside
+the drum and the flank plates lie behind the front blades.
 """
 
 import json
@@ -254,6 +258,9 @@ REAR = Blade(False, 67.5, Turn((-0.701652, 0.855162, -0.603304), (0.183680, 0.24
              [(0.188, -0.020), (0.270, -0.024), (0.380, -0.046), (0.454, -0.006), (0.542, 0.024), (0.621, 0.034),
               (0.690, 0.030)])
 
+# The flank plates turn about their own hinge, fitted so that open they lie just behind the front blade beside them.
+FIN = Turn((0.86633, 2.13584, -1.66298), (0.2105, 0.04683, 0.09331))
+
 # name -> (shape, mirrored left/right, mirrored up/down), clockwise from the top right.
 BLADES = [(REAR, 1, 1), (FRONT, 1, 1), (FRONT, 1, -1), (REAR, 1, -1), (REAR, -1, -1), (FRONT, -1, -1),
           (FRONT, -1, 1), (REAR, -1, 1)]
@@ -261,8 +268,6 @@ BLADES = [(REAR, 1, 1), (FRONT, 1, 1), (FRONT, 1, -1), (REAR, 1, -1), (REAR, -1,
 # The shutters turn half round about a level line inside the drum, which carries them back into it: the upper one up
 # and over, the lower one down and under, each to its own depth.
 SHUTTERS = (Turn((-math.radians(177.0), 0, 0), (0, 0.045, 0.045)), Turn((math.radians(177.0), 0, 0), (0, -0.045, 0.060)))
-# The fins fold back and down, the lower one up, until they lie behind the drum.
-FINS = (Turn((-math.radians(177.0), 0, 0), (0, 0.172, -0.068)), Turn((math.radians(177.0), 0, 0), (0, -0.172, -0.068)))
 
 # The tail's links: joint height (from the core's centre), half width, and how far each bends when open: back at
 # first, then forward again, so that seen from the front the open tail is shorter but still ends in its spike.
@@ -468,12 +473,15 @@ def blade_outline(g, blade):
     if blade.front:
         stations = [blade.root, 0.235, 0.29, 0.36, blade.knee, 0.49, 0.545, 0.60, 0.652, blade.tip - 0.025, blade.tip]
     stations = sorted({round(r, 4) for r in stations if blade.root - 1e-6 <= r <= blade.tip + 1e-6})
-    columns = [0.0, 0.075 if blade.front else 0.05, 0.5, 1.0]
-    mids = [[blade.mid(r, v) for v in columns] for r in stations]
+    band = 0.02 if blade.front else 0.018  # the red band's share of the blade's width
+    columns = [0, 1, 2, 3]
+    # The band starts to a point at the knee, so that no step of red stands out there.
+    mids = [[blade.mid(r, v) for v in (0.0, band * lerp(0.2, 1.0, smooth(blade.knee, blade.knee + 0.06, r)), 0.5, 1.0)]
+            for r in stations]
     outer, inner = [], []
     for r, row in zip(stations, mids):
         o, i = [], []
-        for v, p in zip(columns, row):
+        for v, p in zip((0.0, band, 0.5, 1.0), row):
             n = shell_normal(p)
             t = blade.thick(r, v)
             o.append((p + n * t, n))
@@ -491,40 +499,23 @@ def blade_outline(g, blade):
             quad = [inner[k][c], inner[k + 1][c], inner[k + 1][c + 1], inner[k][c + 1]]
             ids = [g.v(p, -n) for p, n in quad]
             g.quad(*ids, GLOW if glowing(k, c) else PLATE)
-            g.pose = 'closed'
-            quad = [outer[k][c], outer[k + 1][c], outer[k + 1][c + 1], outer[k][c + 1]]
-            ids = [g.v(p, n) for p, n in quad]
-            # Only the front blades show red from outside: that is the slit.
-            g.quad(*ids, GLOW if glowing(k, c) and blade.front else PLATE)
+            # The front blades' outer side is wholly under their skin of plates, so only the rear pair needs one.
+            if not blade.front:
+                g.pose = 'closed'
+                quad = [outer[k][c], outer[k + 1][c], outer[k + 1][c + 1], outer[k][c + 1]]
+                g.quad(*[g.v(p, n) for p, n in quad], PLATE)
 
     def wall(a, b, mat, toward):
         g.face([outer[a[0]][a[1]][0], outer[b[0]][b[1]][0], inner[b[0]][b[1]][0], inner[a[0]][a[1]][0]], mat,
                outer[a[0]][a[1]][0] - outer[toward[0]][toward[1]][0])
 
     last = len(columns) - 1
-    if blade.front:
-        slit_ridge(g, [outer[k][0] for k in range(len(stations)) if glowing(k, 0)],
-                   [outer[k][1] for k in range(len(stations)) if glowing(k, 0)])
+    g.pose = 'closed'
     for k in range(len(stations) - 1):
         wall((k, 0), (k + 1, 0), GLOW if glowing(k, 0) and blade.front else EDGE, (k, 2))
         wall((k, last), (k + 1, last), EDGE, (k, last - 1))
     for c in range(last):
         wall((0, c), (0, c + 1), EDGE, (1, c))
-
-
-def slit_ridge(g, edge_row, next_row):
-    """The red keel that stands proud along a front blade's edge: what shows as the arc from the side."""
-    g.pose = 'closed'
-    lift = [along([(0.30, 0.0250), (0.40, 0.0255), (0.47, 0.0295), (0.53, 0.0190), (0.58, 0.001)], p.y) for p, _ in edge_row]
-    low_a = [p for p, _ in edge_row]
-    low_b = [p.lerp(q, 0.55) for (p, _), (q, _) in zip(edge_row, next_row)]
-    top_a = [p + n * h for (p, n), h in zip(edge_row, lift)]
-    top_b = [p + n * h for p, (_, n), h in zip(low_b, next_row, lift)]
-    for i in range(len(edge_row) - 1):
-        n = edge_row[i][1]
-        g.face([top_a[i], top_a[i + 1], top_b[i + 1], top_b[i]], GLOW, n)
-        g.face([low_b[i], low_b[i + 1], top_b[i + 1], top_b[i]], GLOW, V(1, 0, 0))
-        g.face([low_a[i], low_a[i + 1], top_a[i + 1], top_a[i]], GLOW, V(-1, 0, 0))
 
 
 def inner_details(g, blade):
@@ -558,44 +549,22 @@ def inner_details(g, blade):
         bolt(g, p, n, 0.0085, 0.004)
 
 
-def shingle(g, y0, tip_y):
-    """A long pointed plate lying diagonally on the front blade's flank, from low at the front to high at the back."""
-    up = lambda k: lerp(y0, tip_y, k)
-    # Nothing may pass the blade's back edge, or it would show round the open blade.
-    edge = [FRONT.mid(r, 1.0) for r in np.linspace(FRONT.root, FRONT.tip - 0.02, 16)]
-    rows = [(p.y, math.degrees(math.atan2(p.x / max(0.004, half(p.y)[0]), p.z / max(0.004, half(p.y)[1])))) for p in edge]
-    at = lambda y, phi, off: shell(y, min(phi, along(rows, y) - 3), off)
-    ring = [at(y0, 40, 0.015), at(y0 - 0.030, 62, 0.012), at(up(0.50), 77, 0.014), at(tip_y, 70, 0.016),
-            at(up(0.55), 52, 0.019)]
-    n = shell_normal(shell(up(0.4), 62))
-    g.face([ring[0], ring[1], ring[2], ring[4]], PLATE, n)
-    g.face([ring[4], ring[2], ring[3]], PLATE, n)
-    # Its chamfered sides.
-    mid = sum(ring, Vector()) / len(ring)
-    for i in range(5):
-        p, q = ring[i], ring[(i + 1) % 5]
-        down = lambda v: v - shell_normal(v) * 0.008
-        g.face([p, q, down(q), down(p)], EDGE, (p + q) / 2 - mid)
+# ------------------------------------------------------------------------------------------------------- the closed face
+#
+# Seen closed from the front the Hunter is one smooth skin: two long plates either side of a thin red line, a slim vent
+# slot beyond each, and a second plate out to the front blades' back edge. Where the front blades' edges leave the middle
+# line, lower down, the skin is carried by the shutters instead. It is cut along those edges, with the same points on both
+# sides, so that no seam shows.
 
-
-def spur(g, r, v, depth):
-    """
-    A pointed tooth that breaks the closed bud's outline. Its tip is chosen as a point `depth` behind the open rear
-    blade (at r, v on its outline), so that the open flower shows nothing of it from the front.
-    """
-    def hidden(r, v, d):
-        xy = REAR.open_xy(r, v)
-        return REAR.turn.closed(V(xy[0], xy[1], REAR.turn.open(REAR.mid(r, v)).z - d))
-
-    tip = hidden(r, v, depth)
-    a, b = hidden(r - 0.105, v + 0.02, 0.004), hidden(r - 0.085, v + 0.34, 0.004)
-    ridge = hidden(r - 0.060, v + 0.12, depth * 0.75)
-    out = V(tip.x, 0, tip.z).normalized()
-    across = (b - a).normalized()
-    g.face([a, ridge, tip], PLATE, out - across)
-    g.face([ridge, b, tip], PLATE, out + across)
-    g.face([a, b, ridge], EDGE, V(0, -1, 0))
-    g.face([a, b, tip], PLATE, -out, dark=WALL)
+SLIT = 0.0030  # half width of the red line
+SLIT_TOP, SLIT_FOOT = 0.0128, 0.0020
+TIP = 0.575  # where the face ends, above and below the core
+# Half width of the central plates, and the outer edge of the vent slots, against height from the core.
+CENTRE = [(0.0, 0.056), (0.115, 0.058), (0.150, 0.077), (0.168, 0.090), (0.190, 0.088), (0.235, 0.073), (0.30, 0.058),
+          (0.36, 0.047), (0.43, 0.036), (0.49, 0.026), (0.535, 0.015), (0.575, 0.002)]
+VENT_OUT = [(0.0, 0.097), (0.060, 0.096), (0.115, 0.089), (0.150, 0.083)]
+SHOULDER = 0.168  # above it the slot is only a groove between the plates
+FACE_ROWS = [0.0, 0.055, 0.115, 0.150, 0.168, 0.195, 0.360, 0.430, 0.490, 0.535, TIP]
 
 
 def lower_edge():
@@ -606,91 +575,196 @@ def lower_edge():
     return lambda y: float(np.interp(y, ys, xs, right=0.0)), rows[-1].y
 
 
+def face_layout():
+    """(rows, seam, edge): heights to cut the face at, where shutter meets blade, and the blades' back edge."""
+    lead, peak = lower_edge()
+    back = [FRONT.mid(r, 1.0) for r in np.linspace(FRONT.root, FRONT.tip, 24)]
+    ys, xs = [p.y for p in back], [p.x for p in back]
+    edge = lambda y: float(np.interp(y, ys, xs))
+    # No wider, anywhere, than can hide behind the drum once folded. (Its pointed top ends up behind the tail.)
+    seam = lambda y: 0.0 if y >= peak - 1e-6 else min(0.156 if y < 0.01 else 0.150 if y < 0.15 else 0.143, lead(y))
+    return sorted(FACE_ROWS + [peak]), seam, edge, peak
+
+
+def slit_half(y):
+    return SLIT * max(0.15, min(1.0, (TIP - y) / 0.035))
+
+
+def on_face(x, y, h):
+    """(point, normal) `h` proud of the bud, seen at (x, y) from the front."""
+    p = from_front(x, y)
+    n = shell_normal(p)
+    return p + n * h, n
+
+
+def face_columns(y, edge):
+    """Across the face at one height: (x, how proud) from the slit to the blades' back edge."""
+    c = along(CENTRE, y)
+    d = along(VENT_OUT, y) if y < SHOULDER - 1e-6 else c + 0.004
+    e = edge(y)
+    cols = [(slit_half(y), 0.0100), (c - 0.004, 0.0100), (c, 0.0072), (c + 0.0015, 0.0045), (d - 0.0015, 0.0045),
+            (d, 0.0090), (lerp(d, e, 0.5), 0.0090), (e, 0.0085)]
+    out, x0 = [], 0.0
+    for x, h in cols:
+        x0 = max(x0, min(x, max(e, slit_half(y))))
+        out.append((x0, h))
+    return out
+
+
+# What each strip of the face is made of, and how much of its baked light it keeps.
+FACE_PARTS = [(PLATE, False), (EDGE, False), (PLATE, WALL), (PLATE, True), (EDGE, False), (PLATE, False),
+              (PLATE, False)]
+FACE_SLOPES = (1, 2, 4)  # strips that are chamfers, shaded flat
+
+
+def skin(g, rows, side, seam, edge):
+    """The part of the face's right half on one side of the seam: +1 the blade's (outboard), -1 the shutter's."""
+    for y0, y1 in zip(rows, rows[1:]):
+        c0, c1 = face_columns(y0, edge), face_columns(y1, edge)
+        s = {y0: seam(y0), y1: seam(y1)}
+        for k, (mat, dark) in enumerate(FACE_PARTS):
+            quad = [(*c0[k], y0), (*c0[k + 1], y0), (*c1[k + 1], y1), (*c1[k], y1)]
+            poly = []
+            for i, a in enumerate(quad):
+                b = quad[(i + 1) % 4]
+                va, vb = (a[0] - s[a[2]]) * side, (b[0] - s[b[2]]) * side
+                if va >= 0:
+                    poly.append(a)
+                if (va > 0 and vb < 0) or (va < 0 and vb > 0):
+                    t = va / (va - vb)
+                    poly.append(tuple(lerp(a[c], b[c], t) for c in range(3)))
+            # Drop repeated corners, and whatever has no area left.
+            poly = [q for i, q in enumerate(poly) if math.hypot(q[0] - poly[i - 1][0], q[2] - poly[i - 1][2]) > 2e-4]
+            area = sum(a[0] * b[2] - b[0] * a[2] for a, b in zip(poly, poly[1:] + poly[:1]))
+            if len(poly) < 3 or abs(area) < 4e-6:
+                continue
+            pts = [on_face(x, y, h) for x, h, y in poly]
+            if k in FACE_SLOPES:
+                g.face([p for p, _ in pts], mat, sum((n for _, n in pts), Vector()), dark=dark)
+            else:
+                ids = [g.v(p, n, dark) for p, n in pts]
+                for i in range(1, len(ids) - 1):
+                    g.tri(ids[0], ids[i], ids[i + 1], mat)
+
+
+def slit(g, rows, inner=True):
+    """The right half of the red line: a low ridge along the middle, one width from tip to tip."""
+    for y0, y1 in zip(rows, rows[1:]):
+        w0, w1 = slit_half(y0), slit_half(y1)
+        top = [on_face(0, y0, SLIT_TOP), on_face(w0, y0, SLIT_TOP), on_face(w1, y1, SLIT_TOP), on_face(0, y1, SLIT_TOP)]
+        g.quad(*[g.v(p, n) for p, n in top], GLOW)
+        walls = [(w0, w1, 1)] + ([(0, 0, -1)] if inner else [])
+        for a, b, out in walls:
+            g.face([on_face(a, y0, SLIT_FOOT)[0], on_face(b, y1, SLIT_FOOT)[0], on_face(b, y1, SLIT_TOP)[0],
+                    on_face(a, y0, SLIT_TOP)[0]], GLOW, V(out, 0, 0))
+
+
+# Pointed plates laid over the second plate, upper right: rows of (height, inner edge x, outer edge x), and how proud.
+# The lower one laps over the upper one's foot.
+FACE_SHARDS = [
+    ([(0.458, 0.058, 0.060), (0.400, 0.064, 0.090), (0.330, 0.079, 0.126), (0.265, 0.099, 0.158), (0.215, 0.126, 0.177),
+      (0.188, 0.150, 0.153)], 0.0125),
+    ([(0.268, 0.102, 0.105), (0.200, 0.113, 0.150), (0.120, 0.137, 0.184), (0.050, 0.160, 0.198), (0.010, 0.174, 0.190)],
+     0.0142),
+]
+
+
+def shard(g, rows, top):
+    """A thin pointed plate over the face, bevelled down to it along both edges, a little higher at its outer one."""
+    at = lambda x, y, h: on_face(x, y, h)[0]
+    for (y0, a0, b0), (y1, a1, b1) in zip(rows, rows[1:]):
+        out = shell_normal(from_front((a0 + b0 + a1 + b1) / 4, (y0 + y1) / 2))
+        quad = [on_face(a0, y0, top - 0.0015), on_face(b0, y0, top), on_face(b1, y1, top), on_face(a1, y1, top - 0.0015)]
+        g.quad(*[g.v(p, n) for p, n in quad], PLATE)
+        for x0, x1, h, side in ((a0, a1, top - 0.0015, -1), (b0, b1, top, 1)):
+            g.face([at(x0 + side * 0.004, y0, 0.0086), at(x1 + side * 0.004, y1, 0.0086), at(x1, y1, h), at(x0, y0, h)],
+                   EDGE if side < 0 else PLATE, out + V(side, 0, 0), dark=False if side < 0 else WALL)
+
+
+def slats(g):
+    """Slats across the lower part of a vent slot, so that it reads as a vent."""
+    for y in (0.028, 0.064, 0.100):
+        x0, x1 = along(CENTRE, y) + 0.002, along(VENT_OUT, y) - 0.002
+        low = [on_face(x0, y - 0.004, 0.0045)[0], on_face(x1, y, 0.0045)[0]]
+        high = [on_face(x0, y - 0.003, 0.0074)[0], on_face(x1, y + 0.001, 0.0074)[0]]
+        back = [on_face(x0, y + 0.004, 0.0074)[0], on_face(x1, y + 0.008, 0.0074)[0]]
+        out = shell_normal(from_front(x0, y))
+        g.face([high[0], high[1], back[1], back[0]], STEEL, out, dark=SLAT)
+        g.face([low[0], low[1], high[1], high[0]], PLATE, out + V(0, -1, 0))
+
+
+def baffle(g, rows, off):
+    """
+    A dark sheet inside the bud, along the flank near its tip, so that one cannot look through between the two blades
+    there: rows of (height, from angle, to angle).
+    """
+    for (y0, a0, b0), (y1, a1, b1) in zip(rows, rows[1:]):
+        quad = [shell(y0, a0, off), shell(y0, b0, off), shell(y1, b1, off), shell(y1, a1, off)]
+        g.face(quad, PLATE, shell_normal(shell((y0 + y1) / 2, (a0 + a1 + b0 + b1) / 4)), dark=WALL)
+
+
 def outer_front(g):
-    """The front blade seen closed: three layered plates, a vent between the first two, bolts."""
+    """The front blade seen closed: its share of the face, the slit above the shutters, a bolt on the shoulder."""
     g.pose = 'closed'
+    rows, seam, edge, peak = face_layout()
+    skin(g, rows, 1, seam, edge)
+    slit(g, sorted([y for y in rows if y >= peak - 1e-6] + [0.556]))
+    # Skirts, so that nothing can be looked into under the skin's two long edges.
+    for y0, y1 in zip(rows, rows[1:]):
+        for where, out, top in ((edge, 1, 0.0085), (seam, -1, None)):
+            x0, x1 = where(y0), where(y1)
+            if out < 0 and x0 < 0.004:
+                continue
+            h0 = top or float(np.interp(x0, *zip(*face_columns(y0, edge))))
+            h1 = top or float(np.interp(x1, *zip(*face_columns(y1, edge))))
+            g.face([on_face(x0, y0, 0.002)[0], on_face(x1, y1, 0.002)[0], on_face(x1, y1, h1)[0],
+                    on_face(x0, y0, h0)[0]], EDGE, V(out, 0, 0))
+    for shard_rows, top in FACE_SHARDS:
+        shard(g, shard_rows, top)
+    baffle(g, [(0.400, 62, 76), (0.465, 55, 82), (0.505, 48, 76), (0.540, 42, 62)], -0.018)
 
-    def at(x, y, h):
-        p = from_front(x, y, FRONT.off)
-        n = shell_normal(p)
-        return p + n * (0.0068 + h), n
 
-    edge, _ = lower_edge()
-    lead = lambda y: max(0.012, edge(y) + 0.008)  # just outside the blade's lower edge
-    # The plate along the slit, with the shoulder that carries a bolt.
-    plate(g, [(0.0150, 0.502), (0.037, 0.460), (0.066, 0.385), (0.088, 0.285), (0.112, 0.180), (lead(0.150), 0.150),
-              (lead(0.215), 0.215), (lead(0.265), 0.265), (0.0160, 0.325), (0.0135, 0.430)], at, 0.0, 0.0085, 0.0055)
-    # The broad second plate, outboard of the vent.
-    plate(g, [(0.056, 0.500), (0.096, 0.430), (0.128, 0.350), (0.158, 0.275), (0.180, 0.180), (0.192, 0.060),
-              (0.176, 0.030), (lead(0.03) + 0.014, 0.030), (0.150, 0.095), (0.132, 0.180), (0.108, 0.280),
-              (0.086, 0.380)], at, 0.0, 0.0072, 0.0060)
-    vent = [(0.084, 0.345), (0.108, 0.280), (0.132, 0.180), (0.150, 0.095), (lead(0.075), 0.075), (lead(0.145), 0.145),
-            (0.108, 0.200), (0.092, 0.275)]
-    plate(g, vent, at, 0.0008, 0.0008, 0.0, dark=True, step=0.2)
-    for i in range(4):
-        y = lerp(0.100, 0.215, i / 3)
-        x0 = max(lead(y), along([(0.150, lead(0.150)), (0.180, 0.112), (0.285, 0.088)], y)) + 0.003
-        x1 = along([(0.095, 0.150), (0.180, 0.132), (0.280, 0.108)], y) - 0.003
-        if x1 - x0 > 0.008:
-            plate(g, [(x0, y - 0.006), (x1, y - 0.002), (x1, y + 0.007), (x0, y + 0.003)], at, 0.0008, 0.0035, 0.0,
-                  edge=PLATE, step=0.2, seg=0.2, dark=SLAT)
-    # The scale that carries the blade's plates on toward the side window.
-    reach = 0.19
-
-    def flank(s, y, h):
-        p = shell(y, math.degrees(s / reach), -0.010)
-        n = shell_normal(p)
-        return p + n * h, n
-
-    q = lambda rows: [(math.radians(phi) * reach, y) for phi, y in rows]
-    plate(g, q([(50, 0.205), (70, 0.175), (77, 0.105), (72, 0.040), (60, 0.012), (52, 0.070)]), flank, -0.002, 0.009, 0.007)
-
-    def louvre(s, y, h):
-        p = shell(y, math.degrees(s / reach), 0.0)
-        n = shell_normal(p)
-        return p + n * h, n
-
-    plate(g, q([(44, 0.165), (58, 0.205), (58, 0.290), (48, 0.385), (44, 0.280)]), louvre, 0.0150, 0.0165, 0.004,
-          edge=EDGE, step=0.2, dark=True, seg=0.2)
-    for i in range(3):
-        y = lerp(0.215, 0.300, i / 2)
-        plate(g, q([(45.5, y - 0.008), (56, y + 0.006), (56, y + 0.016), (45.5, y + 0.002)]), louvre, 0.0165, 0.0195,
-              0.0, edge=PLATE, step=0.2, seg=0.2, dark=SLAT)
-    shingle(g, 0.300, 0.490)
-    shingle(g, 0.160, 0.350)
-    for x, y, lift in ((0.068, 0.300, 0.0085), (0.170, 0.222, 0.0075)):
-        p, n = at(x, y, lift)
-        bolt(g, p, n)
+def sheet(g, rows, ridge=0.002, lip=0.008):
+    """
+    A broad pointed plate lying on the flank: rows of (height, angle of one long edge, of the other, proud), angles round
+    the bud from the front. A ridge runs down it and its edges drop to a worn chamfer.
+    """
+    lines = []
+    for y, a, b, off in rows:
+        near = lambda phi: off(phi) if callable(off) else off
+        mid, bevel = lerp(a, b, 0.4), min(2.4, (b - a) * 0.25)
+        pts = [shell(y, a, near(a)), shell(y, a + bevel, near(a + bevel) + 0.0012),
+               shell(y, mid, near(mid) + (ridge if b - a > 4 else 0)), shell(y, b, near(b))]
+        lines.append(pts)
+    for r0, r1 in zip(lines, lines[1:]):
+        for c, mat in enumerate((EDGE, PLATE, PLATE)):
+            quad = [r0[c], r0[c + 1], r1[c + 1], r1[c]]
+            quad = [q for i, q in enumerate(quad) if (q - quad[i - 1]).length > 1e-4]
+            if len(quad) < 3:
+                continue
+            if mat == PLATE:
+                # Shaded smoothly, as the bud is curved: flat facets would show as a patchwork.
+                ids = [g.v(q, shell_normal(q)) for q in quad]
+                for i in range(1, len(ids) - 1):
+                    g.tri(ids[0], ids[i], ids[i + 1], mat)
+            else:
+                out = sum((shell_normal(q) for q in quad), Vector())
+                g.face(quad[:3], mat, out)
+                if len(quad) == 4:
+                    g.face([quad[0], quad[2], quad[3]], mat, out)
+        for c, other in ((0, 2), (3, 2)):
+            a, b = r0[c], r1[c]
+            down = lambda q: q - shell_normal(q) * lip
+            g.face([a, b, down(b), down(a)], EDGE, (a + b) / 2 - (r0[other] + r1[other]) / 2)
 
 
 def outer_rear(g):
-    """The rear blade seen closed: two layered plates with pointed tips on the flank and back, a vent, a bolt."""
+    """The rear blade seen closed: one broad plate over its flank and back, up to the bud's point, with a bolt."""
     g.pose = 'closed'
-    reach = 0.19  # metres per radian round the bud, to keep the triangles' shape
-
-    def at(s, y, h):
-        p = shell(y, math.degrees(s / reach), REAR.off)
-        n = shell_normal(p)
-        return p + n * (0.0068 + h), n
-
-    q = lambda rows: [(math.radians(phi) * reach, y) for phi, y in rows]
-    plate(g, q([(84, 0.520), (101, 0.430), (110, 0.300), (118, 0.130), (112, 0.075), (101, 0.150), (91, 0.270),
-                (81, 0.395)]), at, -0.002, 0.0135, 0.008)
-    plate(g, q([(122, 0.440), (138, 0.350), (150, 0.220), (157, 0.070), (143, 0.040), (132, 0.160), (124, 0.300)]),
-          at, -0.002, 0.0100, 0.007)
-    vent = q([(114, 0.300), (123, 0.285), (135, 0.110), (123, 0.100)])
-    plate(g, vent, at, 0.0008, 0.0008, 0.0, dark=True, step=0.2)
-    for i in range(3):
-        y = lerp(0.140, 0.252, i / 2)
-        phi0 = along([(0.100, 123), (0.300, 114)], y) + 2
-        phi1 = along([(0.110, 135), (0.285, 123)], y) - 1
-        plate(g, q([(phi0, y - 0.006), (phi1, y - 0.002), (phi1, y + 0.007), (phi0, y + 0.003)]), at, 0.0008, 0.0040,
-              0.0, edge=PLATE, step=0.2, seg=0.2, dark=SLAT)
-    p, n = at(math.radians(106) * reach, 0.272, 0.0135)
-    bolt(g, p, n)
-    spur(g, 0.615, 0.08, 0.052)
-    spur(g, 0.530, 0.18, 0.055)
-    spur(g, 0.440, 0.11, 0.055)
+    sheet(g, [(0.110, 128, 143, -0.010), (0.200, 112, 152, -0.006), (0.300, 101, 148, -0.004), (0.400, 92, 137, 0.000),
+              (0.490, 85, 116, 0.001), (0.540, 76, 105, 0.001), (0.566, 80, 96, 0.001)], ridge=0.003)
+    p = shell(0.272, 126, 0.0)
+    bolt(g, p, shell_normal(p))
 
 
 
@@ -715,7 +789,10 @@ def arm(g, blade):
         # The rear blade's arm runs all the way into the iris.
         start, z0 = 0.172, 0.078
         bar(g, at(start, z0), at(near + 0.012, z_near - 0.004), 0.029, 0.017, STEEL, normal())
-    # The clevis on the blade, bolted through. The front pair's arm stops here: its other half stands on the drum.
+    else:
+        # The front blade's arm runs down into the bracket that stands on the drum.
+        bar(g, at(0.197, 0.141, 0.012), at(near + 0.012, z_near - 0.004), 0.020, 0.012, STEEL, normal())
+    # The clevis on the blade, bolted through.
     bar(g, at(near, z_near), at(end, z_end), 0.043, 0.020, STEEL, normal(), 0.007, EDGE)
     for k in (0.24, 0.76):
         bolt(g, at(lerp(near, end, k), lerp(z_near, z_end, k) + 0.020), normal(), 0.0085, 0.0045)
@@ -733,68 +810,42 @@ def build_blade(blade):
 # ----------------------------------------------------------------------------------------------------------- shutters
 
 
-def build_shutter(upper):
-    """A plate under the front blades' tips: it carries the slit and the middle plates on down to the middle."""
+def build_shutter():
+    """The right half of a shutter: the face below the front blades' edges, and the slit down to the middle."""
     g = Part()
     g.pose = 'closed'
-
-    def at(x, y, h):
-        p = from_front(x, y)
-        n = shell_normal(p)
-        return p + n * (0.0068 + h), n
-
-    edge, peak = lower_edge()  # the front blade's lower edge, and where it leaves the middle line
-    # The upper one's lower edge laps behind the lower one's, so no light shows along the middle.
-    low, sink = (-0.007, -0.0025) if upper else (0.0, 0.0)
-    # No wider, anywhere, than can hide behind the drum once folded. (Its pointed top ends up behind the tail.)
-    hem = lambda y: min(0.150 if y < 0.15 else 0.143, edge(y) + 0.004)
-    foot = min(0.156, edge(0.001) + 0.004)
-    plate(g, [(-foot, low), (foot, low), (hem(0.048), 0.048), (hem(0.097), 0.097), (hem(0.200), 0.200),
-              (0.016, peak + 0.006), (-0.016, peak + 0.006), (-hem(0.200), 0.200), (-hem(0.097), 0.097),
-              (-hem(0.048), 0.048)], at, 0.0015 + sink, 0.0080 + sink, 0.003, step=0.08)
-    for side in (1, -1):
-        m = lambda rows: [(x * side, y) for x, y in rows]
-        # The narrow middle plate with its shoulder.
-        plate(g, m([(0.009, peak - 0.004), (0.028, 0.262), (0.074, 0.168), (0.050, 0.128), (0.044, 0.002),
-                    (0.009, 0.002), (0.009, 0.130)]), at, 0.0078, 0.0132, 0.0055)
-        # The vent beside it: a slim dark slot, pointed at the top, with slats.
-        slot = m([(0.054, 0.002), (0.104, 0.002), (0.092, 0.072), (0.064, 0.140), (0.054, 0.096)])
-        plate(g, slot, at, 0.0084, 0.0084, 0.0, dark=True, step=0.2)
-        for i in range(4):
-            y = lerp(0.012, 0.082, i / 3)
-            x1 = along([(0.002, 0.100), (0.072, 0.088), (0.098, 0.078)], y)
-            plate(g, m([(0.057, y - 0.004), (x1, y), (x1, y + 0.007), (0.057, y + 0.003)]), at, 0.0084, 0.0105, 0.0,
-                  edge=PLATE, step=0.2, seg=0.2, dark=SLAT)
-    # The slit itself, one strip across the centre line.
-    rows = [0.001, 0.08, 0.16, 0.24, peak + 0.004]
-    w, foot = 0.0065, 0.002
-    tops = [0.0178, 0.0178, 0.0180, 0.0182, 0.0182]  # as proud as the blades' own edges, which carry it on
-    for y0, y1, t0, t1 in zip(rows, rows[1:], tops, tops[1:]):
-        quad = [at(-w, y0, t0), at(w, y0, t0), at(w, y1, t1), at(-w, y1, t1)]
-        g.quad(*[g.v(p, n) for p, n in quad], GLOW)
-        for sx in (-w, w):
-            g.face([at(sx, y0, foot)[0], at(sx, y1, foot)[0], at(sx, y1, t1)[0], at(sx, y0, t0)[0]], GLOW,
-                   V(sx, 0, 0))
+    rows, seam, edge, peak = face_layout()
+    rows = [y for y in rows if y <= peak + 1e-6]
+    skin(g, rows, -1, seam, edge)
+    slit(g, rows, inner=False)
+    slats(g)
+    p, n = on_face(0.073, 0.174, 0.0100)
+    bolt(g, p, n)
     return g
+
+
+# The two plates of each flank, upper right: (height, angle of the front edge, of the back edge, how proud where they make
+# the closed bud's outline). Each ends above in a long point that stands a little off the body: the two notches of the
+# outline.
+SHARD_HIGH = [(0.190, 72, 76, 0.004), (0.265, 61, 98, 0.0055), (0.330, 60, 106, 0.0070), (0.400, 67, 104, 0.0110),
+              (0.476, 90, 90, 0.0180)]
+SHARD_LOW = [(0.000, 56, 81, 0.004), (0.065, 57, 82, 0.0050), (0.130, 59, 94, 0.0075), (0.190, 63, 101, 0.0105),
+             (0.245, 72, 102, 0.0140), (0.292, 90, 90, 0.0195)]
+SHARD_INNER = 0.0118  # how proud their front edges stand: over the face's skin
 
 
 def build_fin():
     """
-    A keel plate standing in the middle plane of the bud, between its front and back halves: what the flank's dark gaps
-    open onto, so that no light shows through. Drawn for the upper half.
+    The flank plates, upper right: what closes the side of the bud between the front blade and the rear one. Open, they
+    lie hidden behind the front blade.
     """
     g = Part()
     g.pose = 'closed'
-    shape = [(-0.108, 0.171), (0.092, 0.171), (0.096, 0.290), (0.068, 0.425), (0.022, 0.508), (-0.008, 0.490),
-             (-0.042, 0.400), (-0.086, 0.285)]  # (depth toward the front, height)
-    layer = [(-0.074, 0.200), (-0.022, 0.208), (0.030, 0.300), (0.026, 0.400), (0.010, 0.455), (-0.026, 0.370),
-             (-0.062, 0.280)]
-    for side in (1, -1):
-        def at(z, y, h, side=side):
-            return V(side * h, y, z), V(side, 0, 0)
-
-        plate(g, shape, at, 0.0, 0.006, 0.007, step=0.2, seg=0.2)
-        plate(g, layer, at, 0.006, 0.011, 0.006, step=0.2, seg=0.2)
+    for rows in (SHARD_HIGH, SHARD_LOW):
+        sheet(g, [(y, a, b, lambda phi, s=s: lerp(SHARD_INNER, s, smooth(70, 90, phi))) for y, a, b, s in rows])
+    for y, phi in ((0.085, 66), (0.300, 70)):
+        p = shell(y, phi, SHARD_INNER + 0.0012)
+        bolt(g, p, shell_normal(p))
     return g
 
 
@@ -827,8 +878,8 @@ def build_core():
               axis='z', smooth=35)
     g.dark.update({i: WALL for i in range(first, len(g.p))})
     g.pose = 'open'
-    kit.lathe(g, EDGE, [(0.184, 0.018), (0.175, 0.044)], 24, axis='z')
-    kit.lathe(g, PLATE, [(0.175, 0.044), (0.161, 0.044), (0.156, 0.030), (0.0, 0.030)], 24, axis='z', smooth=35)
+    kit.lathe(g, EDGE, [(0.184, 0.018), (0.175, 0.044)], 20, axis='z')
+    kit.lathe(g, PLATE, [(0.175, 0.044), (0.161, 0.044), (0.156, 0.030), (0.0, 0.030)], 20, axis='z', smooth=35)
     # The iris: rings of blocks stepping forward to the lens, red light in the grooves.
     for i in range(12):
         sector(g, 0.131, 0.157, i * 30 + 2, i * 30 + 28, 0.030, 0.056, PLATE, EDGE)
@@ -864,8 +915,15 @@ def build_core():
     for i in (1, 2, 5, 6):
         a = math.radians(67.5 - 45 * i)
         d = V(math.cos(a), math.sin(a), 0)
-        bar(g, d * 0.140 + V(0, 0, 0.060), d * 0.208 + V(0, 0, 0.092), 0.040, 0.020, STEEL, inset=0.006, edge=EDGE)
-        stud(g, d * 0.201 + V(0, 0, 0.108), (0, 0, 1), 0.012, 0.006)
+        bar(g, d * 0.140 + V(0, 0, 0.060), d * 0.204 + V(0, 0, 0.086), 0.040, 0.020, STEEL, inset=0.006, edge=EDGE)
+        stud(g, d * 0.196 + V(0, 0, 0.101), (0, 0, 1), 0.012, 0.006)
+    # The post that reaches forward from the drum's rim to the root of each front blade, open.
+    a = math.radians(FRONT.angle)
+    d, side = V(math.cos(a), math.sin(a), 0), V(math.sin(a), -math.cos(a), 0)
+    for mx, my in ((1, 1), (1, -1), (-1, -1), (-1, 1)):
+        flip = lambda v: V(v.x * mx, v.y * my, v.z)
+        bar(g, flip(d * 0.176 + side * 0.012 + V(0, 0, 0.030)), flip(d * 0.188 + side * 0.012 + V(0, 0, 0.134)), 0.022,
+            0.014, STEEL, flip(d), 0.005, EDGE)
     # A pale collar at the top, split in the middle, with the cross mark under the split.
     for a0, a1 in ((74, 89.2), (90.8, 106)):
         sector(g, 0.180, 0.208, a0, a1, 0.040, 0.118, STEEL, STEEL, 0.004)
@@ -877,18 +935,8 @@ def build_core():
     bar(g, V(0, -0.150, -0.088), V(0, 0.150, -0.088), 0.040, 0.034, STEEL, back, 0.009, EDGE)
     for x in (-0.042, 0.042):
         bar(g, V(x, -0.105, -0.090), V(x, 0.105, -0.090), 0.009, 0.008, GLOW, back, 0.002)
-    # A cheek either side, standing forward of the drum between the front blades' roots, so that no light shows
-    # through the closed bud from the side.
-    for x in (-1, 1):
-        for face in (-1, 1):
-            def cheek(z, y, h, x=x, face=face):
-                lean = math.copysign(0.163 + (0.082 - z) * 0.22, x)
-                return V(lean + face * h, y, z), V(face, 0, 0.22 * math.copysign(1, x * face)).normalized()
-
-            plate(g, [(0.035, -0.072), (0.136, -0.098), (0.151, -0.045), (0.151, 0.045), (0.136, 0.098), (0.035, 0.072)],
-                  cheek, 0.0,
-                  0.005, 0.007, step=0.2, seg=0.2)
-    keel = [V(0, -0.052, -0.112), V(0, -0.022, -0.172), V(0, 0.022, -0.172), V(0, 0.052, -0.112)]
+    # A spine plate, deep enough that no line of sight runs from one side window out between the rear blades.
+    keel = [V(0, -0.200, -0.088), V(0, -0.130, -0.167), V(0, 0, -0.177), V(0, 0.130, -0.167), V(0, 0.200, -0.088)]
     for side in (-0.005, 0.005):
         g.face([p + V(side, 0, 0) for p in keel], PLATE, V(side, 0, 0))
     for a, b in zip(keel, keel[1:]):
@@ -1037,14 +1085,17 @@ def model():
         node = Node(f'blade_{i}', turn.hinge, turn)
         node.add(shapes[blade], mx, my)
         nodes.append(node)
+    shutter = build_shutter()
     for i, (my, turn) in enumerate(zip((1, -1), SHUTTERS)):
         node = Node(f'shutter_{i}', turn.hinge, turn)
-        node.add(build_shutter(my > 0), 1, my)
+        node.add(shutter, 1, my)
+        node.add(shutter, -1, my)
         nodes.append(node)
     fin = build_fin()
-    for i, (my, turn) in enumerate(zip((1, -1), FINS)):
+    for i, (mx, my) in enumerate(((1, 1), (1, -1), (-1, -1), (-1, 1))):
+        turn = FIN.mirrored(mx, my)
         node = Node(f'fin_{i}', turn.hinge, turn)
-        node.add(fin, 1, my)
+        node.add(fin, mx, my)
         nodes.append(node)
     parent = None
     for i, (y, _, bend) in enumerate(TAIL):
@@ -1117,7 +1168,7 @@ def bake(nodes):
                     red *= 0.25
                 elif node.name == 'core' and i not in glow:
                     red *= 0.7
-                light[i] = red
+                light[i] = red * node.dark.get(i, 1.0)  # what is recessed catches less of it
     return result
 
 

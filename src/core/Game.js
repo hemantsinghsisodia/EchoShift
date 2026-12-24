@@ -14,6 +14,7 @@ import { isPortrait, isTouchDevice } from './device.js';
 import { playerDeathNotice } from './playerDeathNotice.js';
 import { TouchControls } from '../ui/TouchControls.js';
 import { loadEchoModel } from '../render/EchoModel.js';
+import { loadHunterModel } from '../render/HunterModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
 import { loadLabKit } from '../render/LabDecor.js';
 import { AdaptiveQuality, resolveTier } from '../render/Quality.js';
@@ -32,6 +33,7 @@ const PERF_REFRESH_S = 0.25;
 export class Game {
   constructor(container) {
     loadEchoModel();
+    loadHunterModel();
     this.settings = loadSettings();
     this.bus = new EventBus();
     this.sim = new Simulation({ bus: this.bus });

@@ -87,7 +87,12 @@ export class SceneView {
       roomViews.push(wires);
       let hunterView = null;
       if (room.hunter) {
-        hunterView = new HunterView(room.hunter, ctx);
+        // The doors of its room and the one the room is entered by: its blades fold in beside a closed one.
+        const before = sim.rooms[this.roomGroups.length - 1];
+        hunterView = new HunterView(room.hunter, ctx, { doors: [...room.doors, ...(before?.doors ?? [])] });
+        // Its reflections fail with the lab's power, like every other surface's.
+        renderer.labEnv.bind([hunterView.material]);
+        hunterView.applyTier(renderer.tier);
         g.add(hunterView.group);
       }
       this.hunterViews.push(hunterView);
@@ -127,6 +132,10 @@ export class SceneView {
     const bus = this.sim.bus;
     const p = this.particles;
     bus.on('room:enter', ({ index }) => this.onRoomChange(index));
+    bus.on('hunter:strike', ({ hunter }) => this.hunterStrike(hunter));
+    bus.on('player:death', ({ reason }) => {
+      if (reason === 'hunter') this.hunterStrike(this.sim.room.hunter);
+    });
     bus.on('echo:spawn', ({ echo }) => {
       p.burst({ x: echo.pos.x, y: echo.pos.y + 0.1, z: echo.pos.z }, { count: 60, color: ECHO_BLUE, speed: 2.2, up: 1.5, ring: true, height: 1.8, life: 1.1, gravity: -0.5, size: 0.42 });
       p.burst({ x: echo.pos.x, y: echo.pos.y + 1, z: echo.pos.z }, { count: 30, color: ECHO_VIOLET, speed: 1, up: 0.5, spread: 0.4, life: 0.9, gravity: 0, size: 0.5 });
@@ -193,7 +202,21 @@ export class SceneView {
       this.endingFx.reset();
       this.clearEchoViews();
     });
-    bus.on('room:reset', () => this.clearEchoViews());
+    bus.on('room:reset', ({ room }) => {
+      this.clearEchoViews();
+      this.hunterViews[room.index]?.reset();
+    });
+  }
+
+  /** The Hunter's blades snap shut on what it caught, with a few red sparks from in front of it. */
+  hunterStrike(hunter) {
+    const view = this.hunterViews.find((v) => v && v.hunter === hunter);
+    if (!view) return;
+    view.strike();
+    const { x, z } = view.group.position;
+    const yaw = view.group.rotation.y;
+    const at = { x: x - Math.sin(yaw) * 0.35, y: 1.17, z: z - Math.cos(yaw) * 0.35 };
+    this.particles.burst(at, { count: 36, color: COLORS.red, speed: 2.6, up: 0.6, spread: 0.12, life: 0.45, gravity: 3, size: 0.09 });
   }
 
   /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only), lit dust. */
@@ -202,6 +225,7 @@ export class SceneView {
     this.mats.lab.uLampMirror.value = tier.planarFloor ? 0 : 1;
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
     this.particles.setLit(tier.atmosphere);
+    for (const view of this.hunterViews) view?.applyTier(tier);
   }
 
   distToPlayer(p) {
@@ -210,6 +234,8 @@ export class SceneView {
   }
 
   onRoomChange(index) {
+    // Only the entered room's Hunter goes back to its start: the one left behind stays as it was.
+    this.hunterViews[index]?.reset();
     const info = this.lab.roomInfo;
     this.lightRig.assign(info[index], info[index + 1]);
     setLabRooms(this.mats.lab, [this.sim.rooms[index - 1], this.sim.rooms[index], this.sim.rooms[index + 1]]);
@@ -315,9 +341,15 @@ export class SceneView {
   render(alpha, dt, time, look) {
     this.updateCamera(alpha, dt, look);
     const cur = this.visibleRoom;
+    // Seconds of simulated time since the last frame: none while the game is paused.
+    const simTime = (this.sim.tick + alpha) / TICK_RATE;
+    const simDt = Math.min(0.25, Math.max(0, simTime - (this.simTime ?? simTime)));
+    this.simTime = simTime;
     for (let i = Math.max(0, cur - 1); i <= Math.min(this.views.length - 1, cur + 1); i++) {
       for (const v of this.views[i]) v.update(time, alpha, dt);
-      this.hunterViews[i]?.update(time, alpha);
+      // A Hunter the simulation is not stepping (another room's, or while the player dies) has no step to be part way through.
+      const stepped = i === this.sim.room.index && this.sim.state !== 'dying';
+      this.hunterViews[i]?.update(time, stepped ? alpha : 1, simDt);
     }
     this.syncEchoes(time, alpha, dt);
     this.timelineGhost?.syncPreview();

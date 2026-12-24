@@ -473,7 +473,7 @@ def blade_outline(g, blade):
     if blade.front:
         stations = [blade.root, 0.235, 0.29, 0.36, blade.knee, 0.49, 0.545, 0.60, 0.652, blade.tip - 0.025, blade.tip]
     stations = sorted({round(r, 4) for r in stations if blade.root - 1e-6 <= r <= blade.tip + 1e-6})
-    band = 0.02 if blade.front else 0.018  # the red band's share of the blade's width
+    band = 0.02 if blade.front else 0.045  # the red band's share of the blade's width
     columns = [0, 1, 2, 3]
     # The band starts to a point at the knee, so that no step of red stands out there.
     mids = [[blade.mid(r, v) for v in (0.0, band * lerp(0.2, 1.0, smooth(blade.knee, blade.knee + 0.06, r)), 0.5, 1.0)]
@@ -503,7 +503,8 @@ def blade_outline(g, blade):
             if not blade.front:
                 g.pose = 'closed'
                 quad = [outer[k][c], outer[k + 1][c], outer[k + 1][c + 1], outer[k][c + 1]]
-                g.quad(*[g.v(p, n) for p, n in quad], PLATE)
+                # Open, the rear blades twist so that part of the outer side is what the front sees.
+                g.quad(*[g.v(p, n) for p, n in quad], GLOW if glowing(k, c) else PLATE)
 
     def wall(a, b, mat, toward):
         g.face([outer[a[0]][a[1]][0], outer[b[0]][b[1]][0], inner[b[0]][b[1]][0], inner[a[0]][a[1]][0]], mat,
@@ -512,7 +513,7 @@ def blade_outline(g, blade):
     last = len(columns) - 1
     g.pose = 'closed'
     for k in range(len(stations) - 1):
-        wall((k, 0), (k + 1, 0), GLOW if glowing(k, 0) and blade.front else EDGE, (k, 2))
+        wall((k, 0), (k + 1, 0), GLOW if glowing(k, 0) else EDGE, (k, 2))
         wall((k, last), (k + 1, last), EDGE, (k, last - 1))
     for c in range(last):
         wall((0, c), (0, c + 1), EDGE, (1, c))

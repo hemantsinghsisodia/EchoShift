@@ -173,6 +173,24 @@ describe('hunter.glb', () => {
     expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(0.0015);
   });
 
+  it('shows, open, about as much red from the front on every blade', () => {
+    pose(1);
+    const areas = BLADES.map((name) => {
+      const at = points(name);
+      const index = meshes.get(name).geometry.index;
+      let area = 0;
+      for (let i = 0; i < index.count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => at[index.getX(i + k)]);
+        if (a.part !== PART.glow) continue;
+        const normal = b.clone().sub(a).cross(c.clone().sub(a));
+        if (normal.z < 0) area -= normal.z / 2; // turned to the front, which is -z
+      }
+      return area;
+    });
+    expect(Math.min(...areas)).toBeGreaterThan(0.0012);
+    expect(Math.min(...areas) / Math.max(...areas)).toBeGreaterThan(0.75);
+  });
+
   it('opens its blades evenly all round, clear of the floor and no wider than 0.78 m from its axis', () => {
     pose(1);
     expect(Math.max(...allPoints().map(fromAxis))).toBeLessThanOrEqual(0.78);

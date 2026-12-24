@@ -1,11 +1,11 @@
-import { GRAPHICS_OPTIONS } from '../render/Quality.js';
+import { GRAPHICS_OPTIONS, SHARPNESS_OPTIONS } from '../render/Quality.js';
 
 const KEY = 'echoShift.settings';
 
-export const DEFAULT_SETTINGS = Object.freeze({ master: 0.8, music: 0.6, sensitivity: 1.0, graphics: 'auto', showFps: false });
+export const DEFAULT_SETTINGS = Object.freeze({ master: 0.8, music: 0.6, sensitivity: 1.0, graphics: 'auto', showFps: false, sharpness: '1x' });
 
 /** Allowed values for string-valued settings. */
-const ENUMS = Object.freeze({ graphics: GRAPHICS_OPTIONS });
+const ENUMS = Object.freeze({ graphics: GRAPHICS_OPTIONS, sharpness: SHARPNESS_OPTIONS });
 
 export function loadSettings(storage = globalThis.localStorage) {
   const s = { ...DEFAULT_SETTINGS };

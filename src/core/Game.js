@@ -17,7 +17,7 @@ import { loadEchoModel } from '../render/EchoModel.js';
 import { loadHunterModel } from '../render/HunterModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
 import { loadLabKit } from '../render/LabDecor.js';
-import { AdaptiveQuality, resolveTier } from '../render/Quality.js';
+import { AdaptiveQuality, renderScaleFor, resolveTier } from '../render/Quality.js';
 import { FrameStats, formatPerf } from '../ui/PerfStats.js';
 
 const LOCK_FALLBACK_MS = 450;
@@ -38,6 +38,7 @@ export class Game {
     this.bus = new EventBus();
     this.sim = new Simulation({ bus: this.bus });
     this.graphicsSetting = this.settings.graphics;
+    this.sharpnessSetting = this.settings.sharpness;
     this.tier = resolveTier(this.graphicsSetting, { touch: isTouchDevice() });
     /** The tier the page booted with: textures, materials and the shadow-light pool are fixed to it (see debug bench). */
     this.bootTier = this.tier;
@@ -45,7 +46,9 @@ export class Game {
       enabled: this.graphicsSetting === 'auto',
       startupGrace: ADAPTIVE_GRACE_S,
     });
-    this.renderer = new Renderer(container, this.tier);
+    this.renderer = new Renderer(container, this.tier, {
+      renderScale: renderScaleFor(this.sharpnessSetting, this.graphicsSetting, isTouchDevice()),
+    });
     const quality = this.tier.legacy;
     this.view = new SceneView(this.sim, this.renderer, quality);
     loadLabSurfaces(quality, this.tier.anisotropy).then((pack) => {
@@ -303,13 +306,25 @@ export class Game {
     if (this.settings.showFps) this.updatePerf(dt);
   }
 
-  /** React to a changed graphics setting: re-resolve the tier and toggle adaptive quality. */
+  /**
+   * React to a changed graphics or sharpness setting. Either can move the render scale; only a graphics change
+   * re-resolves the tier and restarts adaptive quality.
+   */
   syncGraphics() {
-    const setting = this.settings.graphics;
-    if (setting === this.graphicsSetting) return;
-    this.graphicsSetting = setting;
-    this.adaptive.setEnabled(setting === 'auto');
-    this.applyTier(resolveTier(setting, { touch: isTouchDevice() }).name);
+    const { graphics, sharpness } = this.settings;
+    const tierChanged = graphics !== this.graphicsSetting;
+    if (!tierChanged && sharpness === this.sharpnessSetting) return;
+    this.graphicsSetting = graphics;
+    this.sharpnessSetting = sharpness;
+    const scale = renderScaleFor(sharpness, graphics, isTouchDevice());
+    if (!tierChanged) {
+      this.renderer.setRenderScale(scale);
+      return;
+    }
+    // Only stored: applying the tier syncs the pixel ratio, so the buffers are resized once for both.
+    this.renderer.renderScale = scale;
+    this.adaptive.setEnabled(graphics === 'auto');
+    this.applyTier(resolveTier(graphics, { touch: isTouchDevice() }).name);
   }
 
   /** Live-apply a tier by name (pixel ratio, post-processing chain, shadows up to the boot-time light pool). Textures and decor wait for a reload. */

@@ -56,6 +56,8 @@ In Windows PowerShell 5.1, chain commands with `;` instead of `&&` (for example 
 
 Open Settings and pick a **Graphics** option. The choice is saved in `localStorage` (`echoShift.settings`).
 
+**Sharpness** 1.5x renders the game at 1.5 times the normal resolution and lets the browser scale it down, which smooths thin lines and edges for a little over twice the GPU time (the default is Normal). It never raises the pixel ratio above 2, so Ultra on a screen at 200% scaling looks the same either way. Auto ignores it but keeps your choice for when you pick a fixed option, and touch devices do not show it.
+
 | Tier | What you get |
 | --- | --- |
 | Low | The mobile default. SMAA, half-res bloom, 512px textures, panels without surface relief, thinner decor and no rail studs, no ambient occlusion, shadows or atmosphere, one afterimage behind a moving Echo (two from Medium up), and a CSS filter for corruption glitches. |

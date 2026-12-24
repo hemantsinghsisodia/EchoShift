@@ -12,7 +12,7 @@ function memoryStorage(initial) {
 describe('settings', () => {
   it('defaults graphics to auto', () => {
     expect(DEFAULT_SETTINGS.graphics).toBe('auto');
-    expect(loadSettings(memoryStorage())).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'auto', showFps: false });
+    expect(loadSettings(memoryStorage())).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'auto', showFps: false, sharpness: '1x' });
   });
 
   it('round-trips every graphics option', () => {
@@ -34,12 +34,36 @@ describe('settings', () => {
     const ok = loadSettings(memoryStorage(JSON.stringify({ master: 0.2, music: 0.1, sensitivity: 2.5 })));
     expect(ok).toMatchObject({ master: 0.2, music: 0.1, sensitivity: 2.5, graphics: 'auto' });
     const raw = '{"master":"loud","music":null,"sensitivity":1e999,"graphics":"high"}';
-    expect(loadSettings(memoryStorage(raw))).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'high', showFps: false });
+    expect(loadSettings(memoryStorage(raw))).toEqual({ master: 0.8, music: 0.6, sensitivity: 1, graphics: 'high', showFps: false, sharpness: '1x' });
   });
 
   it('loads settings saved before graphics existed', () => {
     const old = memoryStorage(JSON.stringify({ master: 0.5, music: 0.5, sensitivity: 1.5 }));
-    expect(loadSettings(old)).toEqual({ master: 0.5, music: 0.5, sensitivity: 1.5, graphics: 'auto', showFps: false });
+    expect(loadSettings(old)).toEqual({ master: 0.5, music: 0.5, sensitivity: 1.5, graphics: 'auto', showFps: false, sharpness: '1x' });
+  });
+
+  it('defaults sharpness to normal', () => {
+    expect(DEFAULT_SETTINGS.sharpness).toBe('1x');
+  });
+
+  it('round-trips every sharpness option', () => {
+    for (const sharpness of ['1x', '1.5x']) {
+      const storage = memoryStorage();
+      saveSettings({ ...DEFAULT_SETTINGS, sharpness }, storage);
+      expect(loadSettings(storage).sharpness).toBe(sharpness);
+    }
+  });
+
+  it('rejects invalid sharpness values', () => {
+    for (const bad of ['1.5', '2x', 'auto', '', 1.5, null, true, {}, ['1.5x']]) {
+      const storage = memoryStorage(JSON.stringify({ sharpness: bad }));
+      expect(loadSettings(storage).sharpness).toBe('1x');
+    }
+  });
+
+  it('loads settings saved before sharpness existed', () => {
+    const saved = { master: 0.5, music: 0.4, sensitivity: 1.5, graphics: 'ultra', showFps: true };
+    expect(loadSettings(memoryStorage(JSON.stringify(saved)))).toEqual({ ...saved, sharpness: '1x' });
   });
 
   it('defaults showFps to off', () => {

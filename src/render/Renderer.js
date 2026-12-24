@@ -13,11 +13,13 @@ const FOG_DENSITY = 0.008;
 
 /** WebGL renderer, scene, first-person camera and the cinematic post-processing chain (PostFX). */
 export class Renderer {
-  constructor(container, tier = resolveTier('auto', { touch: isTouchDevice() })) {
+  constructor(container, tier = resolveTier('auto', { touch: isTouchDevice() }), { renderScale = 1 } = {}) {
     this.touch = isTouchDevice();
     this.tier = tier;
+    /** Supersampling factor on top of the tier's pixel ratio (the Sharpness setting, see renderScaleFor). */
+    this.renderScale = renderScale;
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
-    this.pixelRatio = pixelRatioFor(tier, window.devicePixelRatio, this.touch);
+    this.pixelRatio = pixelRatioFor(tier, window.devicePixelRatio, this.touch, this.renderScale);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     // Tone mapping runs inside PostFX (the renderer only supplies the exposure uniform).
@@ -85,18 +87,24 @@ export class Renderer {
   }
 
   /**
-   * Re-derive the canvas pixel ratio from the current devicePixelRatio and tier cap. When it moved,
+   * Re-derive the canvas pixel ratio from the current devicePixelRatio, tier cap and render scale. When it moved,
    * resizes the renderer, the post chain and the reflection (the drawing buffer follows the ratio).
    * Returns whether it changed.
    */
   syncPixelRatio() {
-    const { ratio, changed } = pixelRatioChange(this.pixelRatio, this.tier, window.devicePixelRatio, this.touch);
+    const { ratio, changed } = pixelRatioChange(this.pixelRatio, this.tier, window.devicePixelRatio, this.touch, this.renderScale);
     if (!changed) return false;
     this.pixelRatio = ratio;
     this.renderer.setPixelRatio(ratio);
     for (const fn of this.pixelRatioListeners) fn(ratio);
     this.applySize();
     return true;
+  }
+
+  /** Live-apply the supersampling factor; everything sized in device pixels follows through syncPixelRatio. */
+  setRenderScale(scale) {
+    this.renderScale = scale;
+    this.syncPixelRatio();
   }
 
   resize() {

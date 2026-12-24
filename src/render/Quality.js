@@ -4,6 +4,12 @@ export const TIER_ORDER = ['low', 'medium', 'high', 'ultra'];
 /** Values accepted by the `graphics` setting: 'auto' plus every tier name. */
 export const GRAPHICS_OPTIONS = ['auto', ...TIER_ORDER];
 
+/** Values accepted by the `sharpness` setting: the normal resolution, or 1.5 times it, scaled down by the browser. */
+export const SHARPNESS_OPTIONS = ['1x', '1.5x'];
+
+/** Supersampling stops here: it costs GPU time fast, and at 2x the stair steps are already too small to see. */
+const MAX_SCALED_PIXEL_RATIO = 2;
+
 /**
  * Tier presets. Low matches the pre-tier touch build and high matches the pre-tier desktop
  * build. Post-processing (PostFX) consumes msaaSamples, smaa, smaaPreset, ao, filmFx, godRays and bloom; LightRig
@@ -129,15 +135,27 @@ export function resolveTier(setting, { touch = false } = {}) {
   return touch ? TIERS.low : TIERS.high;
 }
 
-/** Canvas pixel ratio for a tier: the device ratio clamped to the tier's cap (touch has its own cap). */
-export function pixelRatioFor(tier, devicePixelRatio, touch) {
-  const cap = touch ? tier.touchPixelRatioCap : tier.pixelRatioCap;
-  return Math.min(devicePixelRatio || 1, cap);
+/**
+ * Supersampling factor for the settings in use, 1 or 1.5. Only a fixed tier honours it: Auto would answer the lower
+ * frame rate by lowering quality. Touch GPUs cannot spare more than twice the frame time.
+ */
+export function renderScaleFor(sharpness, graphics, touch) {
+  return sharpness === '1.5x' && !touch && Object.hasOwn(TIERS, graphics) ? 1.5 : 1;
 }
 
-/** The pixel ratio to use now and whether it differs from `prev` (devicePixelRatio or the tier cap moved). */
-export function pixelRatioChange(prev, tier, devicePixelRatio, touch) {
-  const ratio = pixelRatioFor(tier, devicePixelRatio, touch);
+/**
+ * Canvas pixel ratio for a tier: the device ratio clamped to the tier's cap (touch has its own cap), then multiplied by
+ * the render scale up to the supersampling limit. The scale never takes it below the unscaled ratio.
+ */
+export function pixelRatioFor(tier, devicePixelRatio, touch, scale = 1) {
+  const cap = touch ? tier.touchPixelRatioCap : tier.pixelRatioCap;
+  const base = Math.min(devicePixelRatio || 1, cap);
+  return Math.max(base, Math.min(base * scale, MAX_SCALED_PIXEL_RATIO));
+}
+
+/** The pixel ratio to use now and whether it differs from `prev` (devicePixelRatio, the tier cap or the scale moved). */
+export function pixelRatioChange(prev, tier, devicePixelRatio, touch, scale = 1) {
+  const ratio = pixelRatioFor(tier, devicePixelRatio, touch, scale);
   return { ratio, changed: ratio !== prev };
 }
 

@@ -3,7 +3,17 @@ import * as THREE from 'three';
 import { EffectComposer } from 'postprocessing';
 import { PostFX, multisampleSceneOnly } from '../src/render/PostFX.js';
 import { createGradeLut } from '../src/render/PostEffects.js';
-import { TIERS, TIER_ORDER, GRAPHICS_OPTIONS, resolveTier, pixelRatioFor, pixelRatioChange, AdaptiveQuality } from '../src/render/Quality.js';
+import {
+  TIERS,
+  TIER_ORDER,
+  GRAPHICS_OPTIONS,
+  SHARPNESS_OPTIONS,
+  resolveTier,
+  renderScaleFor,
+  pixelRatioFor,
+  pixelRatioChange,
+  AdaptiveQuality,
+} from '../src/render/Quality.js';
 import { fxBudget } from '../src/echo/EchoFx.js';
 
 /** Feeds `seconds` of frames at `fps`, returning the first tier suggestion (and when). */
@@ -271,6 +281,64 @@ describe('pixelRatioChange', () => {
 
   it('falls back to 1 for a missing devicePixelRatio', () => {
     expect(pixelRatioChange(1, TIERS.ultra, 0, false)).toEqual({ ratio: 1, changed: false });
+  });
+
+  it('notices a change of render scale alone, in both directions', () => {
+    expect(pixelRatioChange(1, TIERS.ultra, 1, false, 1.5)).toEqual({ ratio: 1.5, changed: true });
+    expect(pixelRatioChange(1.5, TIERS.ultra, 1, false, 1)).toEqual({ ratio: 1, changed: true });
+    expect(pixelRatioChange(2, TIERS.ultra, 2, false, 1.5)).toEqual({ ratio: 2, changed: false });
+  });
+});
+
+describe('renderScaleFor', () => {
+  it('offers normal and 1.5x', () => {
+    expect(SHARPNESS_OPTIONS).toEqual(['1x', '1.5x']);
+  });
+
+  it('follows the choice on every fixed tier', () => {
+    for (const name of TIER_ORDER) {
+      expect(renderScaleFor('1.5x', name, false), name).toBe(1.5);
+      expect(renderScaleFor('1x', name, false), name).toBe(1);
+    }
+  });
+
+  it('ignores it on Auto, which would answer the slower frames by lowering quality', () => {
+    expect(renderScaleFor('1.5x', 'auto', false)).toBe(1);
+  });
+
+  it('ignores it on touch devices', () => {
+    for (const graphics of GRAPHICS_OPTIONS) expect(renderScaleFor('1.5x', graphics, true), graphics).toBe(1);
+  });
+});
+
+describe('supersampled pixel ratio', () => {
+  it.each([
+    ['ultra', 1, 1.5],
+    ['ultra', 1.25, 1.875],
+    ['ultra', 1.5, 2],
+    ['ultra', 2, 2],
+    ['low', 2, 1.5],
+    ['medium', 2, 1.875],
+    ['high', 2, 2],
+  ])('on %s at dpr %s is %s', (name, dpr, ratio) => {
+    expect(pixelRatioFor(TIERS[name], dpr, false, 1.5)).toBe(ratio);
+  });
+
+  it('never drops below the unscaled ratio, even for a cap above 2', () => {
+    expect(pixelRatioFor({ pixelRatioCap: 3 }, 2.5, false, 1.5)).toBe(2.5);
+  });
+
+  it('changes nothing at scale 1, on any tier', () => {
+    for (const name of TIER_ORDER) {
+      const tier = TIERS[name];
+      for (const touch of [false, true]) {
+        const cap = touch ? tier.touchPixelRatioCap : tier.pixelRatioCap;
+        for (const dpr of [0, 0.8, 1, 1.25, 1.5, 2, 3]) {
+          expect(pixelRatioFor(tier, dpr, touch, 1)).toBe(Math.min(dpr || 1, cap));
+          expect(pixelRatioFor(tier, dpr, touch)).toBe(Math.min(dpr || 1, cap));
+        }
+      }
+    }
   });
 });
 

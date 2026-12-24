@@ -68,6 +68,7 @@ export class UI {
     });
     this.bindSettings();
     this.bindGraphics();
+    this.bindSharpness();
     this.bindShowFps();
     this.perfText = ['perf-fps', 'perf-tier', 'perf-res'].map((id) => $(id).appendChild(document.createTextNode('')));
   }
@@ -101,50 +102,64 @@ export class UI {
     bind('set-sens', 'out-sens', 'sensitivity', (v) => `${v.toFixed(2)}x`);
   }
 
-  /** Graphics quality selector: one radio-style button per option, persisted via settingsChanged. */
-  bindGraphics() {
-    const buttons = [...$('set-graphics').querySelectorAll('[data-value]')];
+  /**
+   * A row of radio-style buttons for one setting, persisted via settingsChanged. `value` reads the setting as a
+   * data-value, `pick` stores one, `disabled` says which buttons cannot be chosen right now. Returns a function that
+   * re-reads all of it into the buttons.
+   */
+  bindChoice(id, { value, pick, disabled = () => false }) {
+    const buttons = [...$(id).querySelectorAll('[data-value]')];
     const sync = () => {
       for (const b of buttons) {
-        const on = b.dataset.value === this.settings.graphics;
+        const on = b.dataset.value === value();
         b.classList.toggle('on', on);
         b.setAttribute('aria-checked', String(on));
+        b.disabled = disabled(b.dataset.value);
       }
     };
     for (const b of buttons) {
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         this.handlers.click?.();
-        this.settings.graphics = b.dataset.value;
+        pick(b.dataset.value);
         sync();
         this.handlers.settingsChanged?.(this.settings);
       });
-      b.addEventListener('mouseenter', () => this.handlers.hover?.());
+      // Browsers still send hover events to a disabled button; it should stay silent.
+      b.addEventListener('mouseenter', () => {
+        if (!b.disabled) this.handlers.hover?.();
+      });
     }
     sync();
+    return sync;
   }
 
-  /** Show FPS on/off pair, persisted via settingsChanged. `syncShowFps` re-reads the setting (F3 changes it too). */
+  /** Graphics quality selector: one button per option. Sharpness depends on it, so it re-reads too. */
+  bindGraphics() {
+    this.bindChoice('set-graphics', {
+      value: () => this.settings.graphics,
+      pick: (v) => {
+        this.settings.graphics = v;
+        this.syncSharpness();
+      },
+    });
+  }
+
+  /** Normal / 1.5x pair. Auto ignores 1.5x (see renderScaleFor), so it cannot be picked there; a saved pick stays. */
+  bindSharpness() {
+    this.syncSharpness = this.bindChoice('set-sharpness', {
+      value: () => this.settings.sharpness,
+      pick: (v) => (this.settings.sharpness = v),
+      disabled: (v) => v === '1.5x' && this.settings.graphics === 'auto',
+    });
+  }
+
+  /** Show FPS on/off pair. `syncShowFps` re-reads the setting (F3 changes it too). */
   bindShowFps() {
-    const buttons = [...$('set-showfps').querySelectorAll('[data-value]')];
-    this.syncShowFps = () => {
-      for (const b of buttons) {
-        const on = (b.dataset.value === 'on') === this.settings.showFps;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-checked', String(on));
-      }
-    };
-    for (const b of buttons) {
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.handlers.click?.();
-        this.settings.showFps = b.dataset.value === 'on';
-        this.syncShowFps();
-        this.handlers.settingsChanged?.(this.settings);
-      });
-      b.addEventListener('mouseenter', () => this.handlers.hover?.());
-    }
-    this.syncShowFps();
+    this.syncShowFps = this.bindChoice('set-showfps', {
+      value: () => (this.settings.showFps ? 'on' : 'off'),
+      pick: (v) => (this.settings.showFps = v === 'on'),
+    });
   }
 
   show(id) {

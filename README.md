@@ -2,7 +2,20 @@
 
 A first-person puzzle game built with Three.js. Everything you do is recorded, and every 15 seconds an **Echo** of you appears and repeats those exact actions. Cooperate with your past selves to get through 8 laboratory rooms and escape.
 
-No backend. The geometry, shaders, music and sound effects are generated in code; the Echo, the Hunter and the lab props are GLB models, and the floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Credits).
+No backend. The geometry, shaders, music and sound effects are generated in code; the Echo, the Hunter and the lab props are GLB models, and the floor, wall and ceiling textures are baked WebP maps, all in `public/` (see Assets and build scripts).
+
+## The look
+
+A bright laboratory, after the pictures in `docs/concepts/`: warm off-white ceramic walls, a light grey floor, large soft ceiling light panels, charcoal frames and small brass details. An Echo is a nearly solid armoured hologram, in a shade of blue or violet, with its number over its head. The Hunter is a charcoal bladed bud that opens when it has something. Menus and HUD sit on dark panels, so their text stays readable over the pale rooms.
+
+Because the rooms are pale, colour carries meaning, and nothing you have to read is drawn with additive light, which washes out on white:
+
+| Colour | Means |
+| --- | --- |
+| Blue | Inactive |
+| Green | Activated |
+| Red | Danger |
+| Amber | Objective |
 
 ## Requirements
 
@@ -82,7 +95,6 @@ Deploy on Vercel by importing this repo. Use the Vite preset: build command `npm
 - When the replay ends, the Echo **holds its final position**, so it keeps plates pressed for you.
 - Each room has an Echo limit. When a new Echo would go over the limit, the oldest one dissolves.
 - Echoes can't be hurt by lasers, but a door closing on one collapses it (a paradox).
-- Colours: blue means inactive, green activated, red dangerous and amber is the objective.
 
 ## Echo abilities
 
@@ -107,6 +119,24 @@ edits: { delete: 1, freeze: 0, reverse: 0, restart: 1 },
 corruption: [{ cycle: 2, at: 18.5, echo: 1, type: 'stare' }],
 ```
 
+## Assets and build scripts
+
+| Folder | What is in it |
+| --- | --- |
+| `public/models/` | `lab_kit.glb` (doors, plates, consoles, laser posts, energy nodes, wall trim and props), `echo.glb` (the Echo's suit, skeleton and animations) and `hunter.glb` |
+| `public/textures/` | Baked floor, wall and ceiling maps (albedo, normal and occlusion-roughness-metal), each at 1k and 512px |
+| `docs/concepts/` | The concept pictures the look is built from |
+| `tools/` | The scripts that make the models and textures |
+
+Everything in `public/` is made by those scripts, so it can be rebuilt after a change:
+
+```bash
+blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
+blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
+blender --background --factory-startup --python tools/build_hunter.py    # the Hunter; also takes -- --preview DIR
+python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
+```
+
 ## Project structure
 
 ```
@@ -119,11 +149,14 @@ src/
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), ObjectViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, RoomTrim, LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
   ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks
 tests/                    Vitest suites
+public/                   models and baked textures
+tools/                    the scripts that build them
+docs/concepts/            concept pictures
 ```
 
 The simulation never imports Three.js. Rendering, audio and UI subscribe to simulation events, so the game logic runs identically in Node, which is how the tests play through every room.
@@ -136,7 +169,7 @@ The simulation never imports Three.js. Rendering, audio and UI subscribe to simu
 
 ## Tests
 
-`npm test` covers Echo Swap (path offset, blink frames, line of sight, hazards, cooldown), Echo Freeze (exact event delay, plate holding, one-at-a-time), the furnace, Paradox, collision, movement, echo recording, echo replay (interpolation, yaw wrap-around, exactly-once events), interaction replay, paradox collapse, logic (including `sync` window edges), puzzle objects, room reset and death, room transitions and the ending. It also runs a **headless playthrough of every room** using the scripted solutions, checks that rooms 1, 3 and 4 can't be solved alone, and plays the whole game from start to escape.
+`npm test` covers Echo Swap (path offset, blink frames, line of sight, hazards, cooldown), Echo Freeze (exact event delay, plate holding, one-at-a-time), the furnace, Paradox, collision, movement, echo recording, echo replay (interpolation, yaw wrap-around, exactly-once events), interaction replay, paradox collapse, logic (including `sync` window edges), puzzle objects, room reset and death, room transitions and the ending. It also runs a **headless playthrough of every room** using the scripted solutions, checks that rooms 1, 3 and 4 can't be solved alone, and plays the whole game from start to escape. It also checks the parts of the rendering that need no GPU (model and door geometry, the Echo and Hunter views, the ending) and the style rules that keep the title card and the title buttons readable.
 
 ## Debug hooks
 
@@ -168,13 +201,6 @@ It prints `console.table`s and returns the numbers as JSON (also in `window.__ec
 
 ## Credits
 
-The lab kit (`public/models/lab_kit.glb`: doors, plates, consoles, laser posts, energy nodes, wall trim and props), the Echo's suit (`public/models/echo.glb`), the Hunter (`public/models/hunter.glb`, modelled from the pictures in `docs/concepts/`) and the baked surface textures (`public/textures/`) are made by scripts in this repo, so all of them can be rebuilt after a change:
-
-```bash
-blender --background --factory-startup --python tools/build_lab_kit.py   # Blender 5.2; writes the kit and checks the triangle budgets
-blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
-blender --background --factory-startup --python tools/build_hunter.py    # the Hunter; also takes -- --preview DIR
-python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures
-```
+The models and textures are made by the scripts in this repo (see Assets and build scripts); the Hunter is modelled from the pictures in `docs/concepts/`.
 
 The Echo's skeleton and animations are those of the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html); the suit on them is this repo's own. CC0 does not require credit; this line is here so the source of the model is clear.

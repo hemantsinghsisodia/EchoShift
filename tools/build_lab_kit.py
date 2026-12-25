@@ -1187,6 +1187,361 @@ def decor_placard(g):
         stud(g, (x, 0.79, 0.022), 'z', r=0.011, h=0.007)
 
 
+# ---- fittings: the rooms' large equipment -----------------------------------------------------------------------------
+# Laid out by src/render/RoomFittings.js. Back on the wall plane, foot on the floor (the display's own foot is its
+# lower edge: the game hangs it).
+
+
+def trace(g, mat, pts, width, z):
+    """A thin line drawn on a face that looks forward: a flat strip along the points (x, y)."""
+    for a, b in zip(pts, pts[1:]):
+        d = Vector((b[0] - a[0], b[1] - a[1])).normalized() * (width / 2)
+        quad(g, mat, (a[0] + d.y, a[1] - d.x, z), (b[0] + d.y, b[1] - d.x, z), (b[0] - d.y, b[1] + d.x, z),
+             (a[0] - d.y, a[1] + d.x, z), (0, 0, 1))
+
+
+def panel(g, mat, x, y, w, h, z):
+    """A flat rectangle on a face that looks forward."""
+    decal(g, mat, (x, y, z), (0, 0, 1), (0, 1, 0), w, h)
+
+
+def louvres(g, x, y, w, h, z, n):
+    """Slanted slats over a dark slot, standing just proud of the face at `z`."""
+    panel(g, 'metal', x, y, w + 0.02, h + 0.01, z + 0.001)
+    pitch = h / n
+    for i in range(n):
+        top = y + h / 2 - i * pitch
+        prism(g, 'paint', [(z, top), (z, top - pitch * 0.34), (z + 0.016, top - pitch * 0.66), (z + 0.016, top - pitch * 0.32)],
+              'x', x - w / 2, x + w / 2, bevel=0, skip={'s0'})
+
+
+def dial(g, x, y, z, r, turn, seg=14):
+    """A brass ring round a dark face, with a needle and its hub."""
+    lathe(g, 'brass', [(r, 0), (r * 0.91, 0.016), (r * 0.78, 0.004)], seg, (x, y, z), 'z', smooth=35)
+    lathe(g, 'metal', [(r * 0.79, 0.005), (0, 0.005)], seg, (x, y, z), 'z')
+    a = math.radians(turn)
+    trace(g, 'paint', [(x, y), (x + math.sin(a) * r * 0.66, y + math.cos(a) * r * 0.66)], r * 0.11, z + 0.0065)
+    stud(g, (x, y, z + 0.0065), 'z', r=r * 0.16, h=0.008)
+
+
+def handle(g, x0, x1, y0, y1, z0, z1):
+    """A brass grip."""
+    box(g, 'brass', x0, x1, y0, y1, z0, z1, bevel=min(x1 - x0, y1 - y0) * 0.3, skip={'-z'})
+
+
+@part('decor_bank', ground='wall')
+def decor_bank(g):
+    cy = 1.055
+    box(g, 'metal', -1.075, 1.075, 0, 0.11, 0, 0.245, bevel=0.014, skip={'-z', '-y'})
+    outline = octagon(1.1, 0.965, 0.1, 0, cy)
+    prism(g, 'metal', outline, 'z', 0, 0.2, bevel=0.012, skip={'cap0'})
+    prism(g, 'metal', outline, 'z', 0.198, 0.25, bevel=0.014, holes=[octagon(1.02, 0.885, 0.06, 0, cy)], skip={'cap0'})
+    # The crown the runs drop into, with a gland for each dropper (RoomFittings BIG_GROUPS).
+    box(g, 'metal', -1.03, 1.03, 2.015, 2.07, 0, 0.27, bevel=0.016, skip={'-z'})
+    for x in (-0.62, 0.62):
+        lathe(g, 'brass', [(0.064, 0), (0.064, 0.02), (0.05, 0.03), (0, 0.03)], 12, (x, 2.07, 0.16), smooth=35)
+    z = 0.228
+    face = 0.198
+
+    def door(x, y0, y1, hw=0.33):
+        prism(g, 'paint', octagon(hw, (y1 - y0) / 2, 0.04, x, (y0 + y1) / 2), 'z', face, z, bevel=0.012, skip={'cap0'})
+
+    # Left: a tall door with a raised panel over its louvres.
+    door(-0.69, 0.17, 1.94)
+    raised(g, 'paint', [(-0.93, 0.85), (-0.45, 0.85), (-0.45, 1.72), (-0.53, 1.8), (-0.93, 1.8)], z, 0.012, 0.022)
+    louvres(g, -0.69, 0.49, 0.42, 0.36, z, 6)
+    panel(g, 'emissive', -0.69, 1.877, 0.22, 0.026, z + 0.002)
+    handle(g, -0.425, -0.39, 1.02, 1.24, z, 0.262)
+    # Middle: screen, dials, two drawers.
+    door(0, 1.27, 1.94)
+    prism(g, 'metal', octagon(0.28, 0.235, 0.05, 0, 1.63), 'z', z - 0.002, 0.252, bevel=0.008,
+          holes=[rect(0.235, 0.185, 0, 1.63)], skip={'cap0'})
+    panel(g, 'metal', 0, 1.63, 0.48, 0.38, z + 0.002)
+    for k in range(1, 4):
+        panel(g, 'steel', 0, 1.445 + k * 0.092, 0.44, 0.0035, z + 0.0028)
+    trace(g, 'emissive', [(x, 1.66 + 0.072 * math.sin(x * 21) * (0.65 + x)) for x in (-0.2 + i * 0.025 for i in range(17))],
+          0.01, z + 0.004)
+    for k, h in enumerate((0.05, 0.085, 0.035, 0.065)):
+        panel(g, 'emissive', -0.15 + k * 0.045, 1.47 + h / 2, 0.024, h, z + 0.004)
+    for x in (-0.19, -0.11):
+        panel(g, 'emissive', x, 1.332, 0.045, 0.022, z + 0.002)
+    for x in (0.11, 0.19):
+        stud(g, (x, 1.332, z), 'z', r=0.022, h=0.012)
+    door(0, 0.82, 1.24)
+    for x, turn in ((-0.2, -50), (0, 20), (0.2, 65)):
+        dial(g, x, 1.03, z, 0.078, turn)
+    door(0, 0.17, 0.79)
+    for y in (0.345, 0.625):
+        raised(g, 'paint', octagon(0.27, 0.11, 0.03, 0, y), z, 0.01, 0.014)
+        handle(g, -0.085, 0.085, y + 0.03, y + 0.06, z + 0.008, 0.262)
+    # Right: an indicator panel over a cupboard.
+    door(0.69, 1.27, 1.94)
+    prism(g, 'metal', octagon(0.235, 0.21, 0.045, 0.69, 1.64), 'z', z - 0.002, z + 0.01, bevel=0.006, skip={'cap0'})
+    for k, w in enumerate((0.33, 0.21, 0.28)):
+        panel(g, 'emissive', 0.69 - (0.34 - w) / 2, 1.755 - k * 0.07, w, 0.024, z + 0.011)
+    for x in (0.59, 0.69, 0.79):
+        lathe(g, 'brass', [(0.03, 0), (0.024, 0.022), (0, 0.022)], 10, (x, 1.52, z + 0.01), 'z', smooth=30)
+    panel(g, 'steel', 0.69, 1.345, 0.3, 0.035, z + 0.002)
+    door(0.69, 0.17, 1.24)
+    raised(g, 'paint', [(0.53, 0.27), (0.93, 0.27), (0.93, 0.8), (0.45, 0.8), (0.45, 0.35)], z, 0.012, 0.022)
+    louvres(g, 0.69, 1.03, 0.42, 0.2, z, 4)
+    handle(g, 0.39, 0.425, 0.86, 1.08, z, 0.262)
+    for x in (-1.06, 1.06):
+        for y in (0.24, 1.87):
+            hexhead(g, (x, y, 0.25), 'z', r=0.027, h=0.014)
+    for x in (-0.345, 0.345):
+        for y in (0.133, 1.978):
+            hexhead(g, (x, y, 0.25), 'z', r=0.027, h=0.014)
+
+
+# Half round upright vessels, one either side of the middle: their centres, their radius.
+TANK_X, TANK_R = 0.31, 0.25
+
+
+@part('decor_tanks', ground='wall')
+def decor_tanks(g):
+    prism(g, 'metal', [(-0.65, 0), (0.65, 0), (0.65, 0.22), (0.57, 0.3), (-0.57, 0.3), (-0.65, 0.22)], 'y', 0, 0.2,
+          bevel=0.02, skip={'s0', 'cap0'})
+    for x in (-0.5, -0.12, 0.12, 0.5):
+        hexhead(g, (x, 0.1, 0.3), 'z', r=0.026, h=0.012) if abs(x) < 0.3 else bolt(g, (x, 0.1, 0.3), 'z', r=0.03, h=0.012)
+    # A backboard ties the two into one unit.
+    prism(g, 'metal', octagon(0.62, 0.87, 0.14, 0, 1.05), 'z', 0, 0.028, bevel=0.008, skip={'cap0'})
+    r = TANK_R
+
+    def half(mat, x, profile, smooth=45):
+        lathe(g, mat, profile, 11, (x, 0, 0.002), smooth=smooth, sweep=math.pi)
+
+    for x in (-TANK_X, TANK_X):
+        half('metal', x, [(r + 0.028, 0.2), (r + 0.028, 0.25), (r, 0.272)])
+        half('paint', x, [(r, 0.26), (r, 1.72)])
+        for y in (0.47, 1.5):
+            half('brass', x, [(r - 0.002, y), (r + 0.022, y + 0.016), (r + 0.022, y + 0.052), (r - 0.002, y + 0.068)], 30)
+        half('metal', x, [(r, 1.7), (r + 0.028, 1.714), (r + 0.028, 1.76), (r + 0.004, 1.774)], 30)
+        half('metal', x, [(r + 0.004, 1.77), (r - 0.022, 1.855), (r - 0.085, 1.925), (r - 0.17, 1.965), (0, 1.978)], 60)
+        # The stub a dropper plugs into (RoomFittings BIG_GROUPS).
+        lathe(g, 'steel', [(0.05, 1.88), (0.05, 2.115)], 10, (x, 0, 0.16), smooth=40)
+        lathe(g, 'brass', [(0.05, 2.105), (0.072, 2.118), (0.072, 2.148), (0.06, 2.16), (0, 2.16)], 12, (x, 0, 0.16), smooth=30)
+    # A gauge on the left vessel.
+    at = (-TANK_X, 1.14, 0.235)
+    lathe(g, 'metal', [(0.098, 0), (0.098, 0.032), (0.086, 0.042)], 16, at, 'z', smooth=30)
+    lathe(g, 'brass', [(0.086, 0.04), (0.078, 0.052), (0.068, 0.042)], 16, at, 'z', smooth=30)
+    lathe(g, 'paint', [(0.069, 0.043), (0, 0.043)], 16, at, 'z')
+    for k in range(5):
+        a = math.radians(-100 + k * 50)
+        trace(g, 'metal', [(-TANK_X + math.sin(a) * 0.044, 1.14 + math.cos(a) * 0.044),
+                           (-TANK_X + math.sin(a) * 0.06, 1.14 + math.cos(a) * 0.06)], 0.007, 0.2793)
+    trace(g, 'metal', [(-TANK_X, 1.14), (-TANK_X + 0.035, 1.175)], 0.009, 0.28)
+    stud(g, (-TANK_X, 1.14, 0.28), 'z', r=0.013, h=0.008)
+    # A narrow lit sight glass on the right one.
+    box(g, 'metal', TANK_X - 0.05, TANK_X + 0.05, 0.66, 1.36, 0.22, 0.272, bevel=0.014, skip={'-z'})
+    panel(g, 'emissive', TANK_X, 1.01, 0.03, 0.6, 0.2732)
+    for k in range(5):
+        panel(g, 'metal', TANK_X, 0.79 + k * 0.11, 0.034, 0.006, 0.274)
+    for y0, y1 in ((0.64, 0.7), (1.32, 1.38)):
+        box(g, 'brass', TANK_X - 0.056, TANK_X + 0.056, y0, y1, 0.24, 0.286, bevel=0.012, skip={'-z'})
+    # A valve between the two.
+    lathe(g, 'brass', [(0.052, 0.04), (0.046, 0.058), (0.036, 0.042)], 12, (0, 0.85, 0), 'z', smooth=30)
+    for a in (0, 90):
+        d = (math.cos(math.radians(a)) * 0.044, math.sin(math.radians(a)) * 0.044)
+        trace(g, 'brass', [(-d[0], 0.85 - d[1]), (d[0], 0.85 + d[1])], 0.009, 0.049)
+    tube(g, 'steel', [(-0.1, 0.85, 0.034), (0.1, 0.85, 0.034)], 0.018, 6, caps=False)
+
+
+@part('decor_display', ground='wall')
+def decor_display(g):
+    cy = 0.5
+    recessed(g, 'metal', octagon(0.95, 0.5, 0.11, 0, cy), octagon(0.875, 0.415, 0.065, 0, cy), 'z', 0, 0.066, 0.03,
+             bevel=0.014, skip={'cap0'})
+    z = 0.0366
+    for k in range(1, 8):
+        panel(g, 'steel', -0.875 + k * 0.219, cy, 0.0035, 0.8, z)
+    for k in range(1, 4):
+        panel(g, 'steel', 0, cy - 0.415 + k * 0.2075, 1.72, 0.0035, z + 0.0002)
+    xs = [-0.82 + i * 0.047 for i in range(24)]
+    trace(g, 'emissive', [(x, 0.66 + 0.135 * math.sin((x + 0.82) * 8.6)) for x in xs], 0.011, z + 0.0012)
+    trace(g, 'emissive', [(x, 0.66 + 0.075 * math.sin((x + 0.82) * 8.6 + 2.1)) for x in xs], 0.006, z + 0.0014)
+    for k, h in enumerate((0.11, 0.19, 0.14, 0.24, 0.17, 0.09)):
+        panel(g, 'emissive', 0.44 + k * 0.07, 0.16 + h / 2, 0.03, h, z + 0.001)
+    trace(g, 'emissive', [(x, 0.25 + (0.06 if i % 4 in (1, 2) else 0)) for i, x in enumerate((-0.8, -0.68, -0.68, -0.54, -0.54,
+          -0.4, -0.4, -0.22, -0.22, -0.06, -0.06, 0.14, 0.14, 0.3))], 0.008, z + 0.001)
+    for k, w in enumerate((0.26, 0.17, 0.22)):
+        panel(g, 'emissive', 0.42 + w / 2, 0.82 - k * 0.05, w, 0.014, z + 0.001)
+    for x in (-0.885, 0.885):
+        for y in (0.085, 0.915):
+            hexhead(g, (x, y, 0.066), 'z', r=0.024, h=0.014)
+    panel(g, 'emissive', 0, 0.042, 0.16, 0.018, 0.0665)
+
+
+@part('decor_cabinet', ground='wall')
+def decor_cabinet(g):
+    box(g, 'metal', -0.43, 0.43, 0, 0.11, 0, 0.228, bevel=0.012, skip={'-z', '-y'})
+    prism(g, 'metal', octagon(0.45, 0.905, 0.085, 0, 0.995), 'z', 0, 0.2, bevel=0.016, skip={'cap0'})
+    z = 0.232
+    # The door, with the sheet's one big cut corner.
+    door = [(-0.37, 0.19), (0.37, 0.19), (0.37, 1.68), (0.25, 1.8), (-0.37, 1.8)]
+    prism(g, 'paint', door, 'z', 0.198, z, bevel=0.014, skip={'cap0'})
+    raised(g, 'paint', [(-0.27, 0.72), (0.25, 0.72), (0.25, 1.4), (0.17, 1.48), (-0.27, 1.48)], z, 0.012, 0.024)
+    louvres(g, -0.02, 0.44, 0.5, 0.3, z, 5)
+    prism(g, 'metal', octagon(0.2, 0.075, 0.022, -0.08, 1.635), 'z', z - 0.002, z + 0.008, bevel=0.004, skip={'cap0'})
+    for k, w in enumerate((0.3, 0.2)):
+        panel(g, 'emissive', -0.23 + w / 2, 1.662 - k * 0.052, w, 0.022, z + 0.009)
+    # Latches on the right, hinges on the left.
+    for y in (0.82, 1.3):
+        box(g, 'brass', 0.29, 0.39, y - 0.035, y + 0.035, z - 0.002, 0.25, bevel=0.008, skip={'-z'})
+        handle(g, 0.315, 0.345, y - 0.055, y + 0.055, 0.248, 0.262)
+    for y in (0.4, 1.02, 1.6):
+        box(g, 'brass', -0.405, -0.362, y - 0.07, y + 0.07, 0.198, z + 0.012, bevel=0.012, skip={'-z'})
+    for x in (-0.405, 0.405):
+        for y in (0.175, 1.815):
+            hexhead(g, (x, y, 0.2), 'z', r=0.024, h=0.014)
+
+
+@part('decor_bench_unit', ground='wall')
+def decor_bench_unit(g):
+    box(g, 'metal', -0.86, 0.86, 0, 0.11, 0, 0.245, bevel=0, skip={'-z', '-y', '+y'})
+    box(g, 'metal', -0.88, 0.88, 0.095, 0.87, 0, 0.25, bevel=0.016, skip={'-z'})
+    for x, w in ((-0.58, 0.265), (0, 0.275), (0.58, 0.265)):
+        prism(g, 'paint', octagon(w, 0.355, 0.035, x, 0.48), 'z', 0.248, 0.274, bevel=0.012, skip={'cap0'})
+    # Doors at the ends, three drawers in the middle.
+    for x, side in ((-0.58, 1), (0.58, -1)):
+        louvres(g, x, 0.27, 0.34, 0.16, 0.274, 2)
+        raised(g, 'paint', octagon(0.19, 0.19, 0.04, x, 0.6), 0.274, 0.01, 0.018)
+        handle(g, x + side * 0.215 - 0.016, x + side * 0.215 + 0.016, 0.53, 0.69, 0.274, 0.298)
+    for y in (0.245, 0.48, 0.715):
+        if y > 0.3:
+            panel(g, 'metal', 0, y - 0.118, 0.5, 0.012, 0.2745)
+        handle(g, -0.075, 0.075, y + 0.015, y + 0.043, 0.272, 0.298)
+    # Worktop.
+    prism(g, 'metal', [(-0.9, 0), (0.9, 0), (0.9, 0.27), (0.87, 0.3), (-0.87, 0.3), (-0.9, 0.27)], 'y', 0.865, 0.925,
+          bevel=0.014, skip={'s0'})
+    top = 0.925
+    # An oscilloscope.
+    prism(g, 'paint', octagon(0.27, 0.165, 0.05, -0.52, top + 0.162), 'z', 0.02, 0.21, bevel=0.018, skip={'cap0'})
+    prism(g, 'metal', octagon(0.165, 0.11, 0.028, -0.6, top + 0.172), 'z', 0.208, 0.228, bevel=0.006,
+          holes=[rect(0.135, 0.085, -0.6, top + 0.172)], skip={'cap0'})
+    panel(g, 'metal', -0.6, top + 0.172, 0.28, 0.18, 0.2112)
+    trace(g, 'emissive', [(-0.72 + i * 0.03, top + 0.172 + 0.048 * math.sin(i * 1.35)) for i in range(9)], 0.008, 0.2125)
+    for y in (0.235, 0.14):
+        lathe(g, 'brass', [(0.034, 0), (0.028, 0.026), (0, 0.026)], 8, (-0.335, top + y, 0.208), 'z', smooth=30)
+    panel(g, 'emissive', -0.335, top + 0.065, 0.07, 0.022, 0.212)
+    # A meter box with two dials.
+    prism(g, 'metal', octagon(0.22, 0.12, 0.04, 0.1, top + 0.117), 'z', 0.02, 0.17, bevel=0.014, skip={'cap0'})
+    for x, turn in ((0.0, -35), (0.2, 45)):
+        dial(g, x, top + 0.135, 0.17, 0.072, turn, 10)
+    panel(g, 'emissive', 0.1, top + 0.035, 0.12, 0.018, 0.1712)
+    # A stoppered cylinder in a stand: the unit's highest point.
+    at = (0.6, 0, 0.14)
+    lathe(g, 'metal', [(0.11, top), (0.11, top + 0.05), (0.082, top + 0.066)], 8, at, smooth=30)
+    lathe(g, 'paint', [(0.082, top + 0.06), (0.082, top + 0.25)], 8, at, smooth=30)
+    lathe(g, 'brass', [(0.082, top + 0.19), (0.094, top + 0.205), (0.082, top + 0.22)], 8, at, smooth=70)
+    lathe(g, 'metal', [(0.09, top + 0.245), (0.09, top + 0.3), (0.04, top + 0.325)], 7, at, smooth=35)
+    lathe(g, 'brass', [(0.04, top + 0.322), (0.026, 1.28), (0, 1.28)], 8, at, smooth=35)
+    panel(g, 'emissive', 0.6, top + 0.125, 0.022, 0.07, 0.2235)
+
+
+# ---- fittings: the pieces of the pipe runs and cable trays ------------------------------------------------------------
+# The straight pipes and drop cables are drawn by the game (FittingRuns.js).
+
+
+def ring(g, mat, x0, x1, r_in, r_out, at=(0, 0, 0), axis='x', seg=8):
+    """A collar round a pipe lying along `axis`, chamfered down to the pipe at both ends."""
+    c = min(0.008, (x1 - x0) / 4)
+    lathe(g, mat, [(r_in, x0), (r_out, x0 + c), (r_out, x1 - c), (r_in, x1)], seg, at, axis, smooth=25)
+
+
+# Many of these stand in one room, so they are kept very light.
+
+
+@part('decor_run_clamp', ground='wall')
+def decor_run_clamp(g):
+    # Holds the thick pipe (0.21 above, 0.15 out) over the thin one (0.16 out): RoomFittings UPPER and LOWER.
+    box(g, 'metal', -0.034, 0.034, -0.085, 0.295, 0, 0.022, bevel=0, skip={'-z'})
+    for y, z in ((0, 0.108), (0.21, 0.08)):
+        box(g, 'metal', -0.016, 0.016, y - 0.016, y + 0.016, 0.02, z, bevel=0, skip={'-z', '+z'})
+    ring(g, 'brass', -0.03, 0.03, 0.05, 0.064, (0, 0, 0.16))
+    ring(g, 'brass', -0.036, 0.036, 0.07, 0.084, (0, 0.21, 0.15))
+    for y in (-0.052, 0.105):
+        stud(g, (0, y, 0.022), 'z', r=0.014, h=0.01)
+
+
+@part('decor_run_flange')
+def decor_run_flange(g):
+    for s in (-1, 1):
+        sign = 'x' if s > 0 else '-x'
+        lathe(g, 'metal', [(0.084, 0.006), (0.084, 0.026), (0.076, 0.032), (0.048, 0.032)], 8, axis=sign, smooth=25)
+    lathe(g, 'brass', [(0.07, -0.006), (0.07, 0.006)], 8, axis='x')
+
+
+@part('decor_run_elbow')
+def decor_run_elbow(g):
+    # Joins a pipe coming from -x to one leaving toward +z; the origin is where their lines cross.
+    bend = 0.12
+    path = [(-bend + bend * math.sin(a), 0, bend - bend * math.cos(a)) for a in (i * math.pi / 8 for i in range(5))]
+    tube(g, 'metal', path, 0.05, 8, caps=False)
+    lathe(g, 'brass', [(0.064, -0.11), (0.064, -0.138), (0.05, -0.145)], 8, axis='x', smooth=25)
+    lathe(g, 'brass', [(0.064, 0.11), (0.064, 0.138), (0.05, 0.145)], 8, at=(0, 0, 0), axis='z', smooth=25)
+
+
+@part('decor_run_tee')
+def decor_run_tee(g):
+    ring(g, 'metal', -0.09, 0.09, 0.048, 0.066)
+    lathe(g, 'brass', [(0.07, -0.014), (0.07, 0.014)], 8, axis='x')
+    lathe(g, 'metal', [(0.056, 0.02), (0.056, 0.09), (0.066, 0.097), (0.066, 0.115), (0.04, 0.115)], 8, axis='-y', smooth=25)
+
+
+# Where the cables lie across a tray: (height over its underside, offset from its middle, radius, material). The drops
+# (FittingRuns) and the bend below use the same.
+CABLES = ((0.032, -0.095, 0.022, 'metal'), (0.028, -0.04, 0.018, 'paint'), (0.032, 0.022, 0.021, 'metal'),
+          (0.026, 0.08, 0.015, 'steel'))
+
+
+@part('decor_tray')
+def decor_tray(g):
+    # Two metres of cable ladder, stretched a little to make up a length.
+    for s in (-1, 1):
+        z0, z1 = sorted((s * 0.162, s * 0.182))
+        box(g, 'steel', -1.0, 1.0, 0, 0.05, z0, z1, bevel=0, skip={'-x', '+x'})
+    for k in range(4):
+        x = -0.75 + k * 0.5
+        box(g, 'steel', x - 0.02, x + 0.02, -0.004, 0.01, -0.164, 0.164, bevel=0, skip={'-z', '+z'})
+    for y, z, r, mat in CABLES:
+        tube(g, mat, [(-1.0, y, z), (1.0, y, z)], r, 5, caps=False)
+
+
+@part('decor_tray_rod')
+def decor_tray_rod(g):
+    box(g, 'metal', -0.016, 0.016, -0.02, -0.002, -0.198, 0.198, bevel=0)
+    for s in (-1, 1):
+        tube(g, 'metal', [(0, -0.004, s * 0.19), (0, 0.3, s * 0.19)], 0.008, 4, caps=False)
+        box(g, 'metal', -0.025, 0.025, 0.288, 0.3, *sorted((s * 0.168, s * 0.2)), bevel=0, skip={'+y'})
+
+
+@part('decor_tray_end')
+def decor_tray_end(g):
+    box(g, 'metal', -0.018, 0.018, -0.01, 0.068, -0.188, 0.188, bevel=0.007)
+    for z in (-0.12, 0.12):
+        stud(g, (-0.018, 0.03, z), '-x', r=0.014, h=0.004)
+
+
+@part('decor_tray_bend')
+def decor_tray_bend(g):
+    # The cables leave the tray and turn down: from x = 0 toward +x, where the wall is.
+    bend = 0.12
+    for y, z, r, mat in CABLES:
+        path = [(bend * math.sin(a), y - bend + bend * math.cos(a), z) for a in (i * math.pi / 6 for i in range(4))]
+        tube(g, mat, path, r, 5, caps=False)
+    for s in (-1, 1):
+        box(g, 'metal', 0, 0.03, 0, 0.052, *sorted((s * 0.16, s * 0.184)), bevel=0.006, skip={'-x'})
+
+
+@part('decor_tray_tie')
+def decor_tray_tie(g):
+    # A strap round the hanging cables.
+    box(g, 'metal', -0.03, 0.03, -0.017, 0.017, -0.126, 0.104, bevel=0.006)
+    for z in (-0.066, 0.051):
+        stud(g, (-0.03, 0, z), '-x', r=0.012, h=0.008)
+
+
 # ---- props: floor ---------------------------------------------------------------------------------------------------
 
 
@@ -1452,10 +1807,16 @@ def check_budgets(tris):
         ('decor_pipe', tris['decor_pipe'], 700),
         ('decor_elbow', tris['decor_elbow'], 600),
         ('decor_canister', tris['decor_canister'], 500),
+        ('decor_bank', tris['decor_bank'], 1800),
+        ('decor_tanks', tris['decor_tanks'], 1400),
+        ('decor_display', tris['decor_display'], 900),
+        ('decor_cabinet', tris['decor_cabinet'], 900),
+        ('decor_bench_unit', tris['decor_bench_unit'], 900),
         ('trim_roundel', tris['trim_roundel'], 480),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
-               'decor_elbow', 'decor_canister', 'trim_roundel')
+               'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
+               'decor_bench_unit', 'trim_roundel')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -1560,6 +1921,20 @@ def assemblies():
     return objects, props
 
 
+def fittings():
+    """The rooms' equipment, and the pieces of its runs."""
+    def one(name, az, el, **kw):
+        return ([(name, kw)], az, el)
+
+    big = [one('decor_bank', 20, 12), one('decor_tanks', 26, 14), one('decor_cabinet', 28, 14),
+           one('decor_display', 18, 8), one('decor_bench_unit', 26, 18), one('decor_bank', 0, 0),
+           one('decor_tanks', 70, 10), one('decor_bench_unit', 0, 2), one('decor_display', 0, 0)]
+    small = [one('decor_run_clamp', 55, 16), one('decor_run_flange', 40, 20), one('decor_run_elbow', 30, 55),
+             one('decor_run_tee', 35, 12), one('decor_tray', 35, 40), one('decor_tray_rod', 40, 14),
+             one('decor_tray_end', -50, 20), one('decor_tray_bend', 20, 25), one('decor_tray_tie', -50, 20)]
+    return big, small
+
+
 def look(camera, az, el, corners):
     """Point an orthographic camera at the corners from azimuth/elevation (degrees) and fit them."""
     a, e = math.radians(az), math.radians(el)
@@ -1621,7 +1996,9 @@ def render_previews(out_dir, parts, sheets=None):
 
     if sheets is None:
         objects, props = assemblies()
-        sheets = (('kit_objects', objects, 3, 534), ('kit_props', props, 4, 400))
+        big, small = fittings()
+        sheets = (('kit_objects', objects, 3, 534), ('kit_props', props, 4, 400), ('kit_fittings', big, 3, 534),
+                  ('kit_runs', small, 3, 400))
     grey = np.array([0.505, 0.505, 0.505])
     for sheet, cells, cols, cell in sheets:
         width = min(1600, cols * cell)

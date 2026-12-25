@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { KIT_CATALOG, planDecor, mulberry32, decorFootprint } from './LabDecor.js';
+import { KIT_CATALOG, piecesOf, decorFootprint } from './LabDecor.js';
 import { WALL_PANEL, RAIL } from './Materials.js';
 import { faces, wallSteel } from './WallSteel.js';
-import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
+import { fixedKeepOuts, fixedArea, FRAME, DOOR_HEIGHT } from './RoomKeepOuts.js';
 import { CORRIDOR_HEIGHT } from '../puzzle/LabLayout.js';
 import { DOOR_WIDTH, WALL_THICKNESS } from '../core/config.js';
 
@@ -25,9 +25,6 @@ const STUD_PITCH = WALL_PANEL * 2;
 /** The walls' first seam above the rail, where the posts get a second clamp, and the size of a clamp (m). */
 const SEAM_Y = WALL_PANEL * 3;
 const CLAMP_SIZE = 0.21;
-/** A door's posts stand this far outside its opening. */
-const FRAME = 0.3;
-const DOOR_HEIGHT = 3.5;
 /** Clear wall a roundel wants beside the door frame, and the most it uses: further out it looks unrelated. */
 const ROUNDEL_ROOM = 1;
 const ROUNDEL_REACH = 3;
@@ -58,79 +55,33 @@ function spaceOf(item) {
 const meets = (a, b) => [0, 1, 2].every((i) => a.min[i] < b.max[i] && a.max[i] > b.min[i]);
 
 /**
- * Everything in a room that trim and steel must not cover: doors, the sign, props, laser posts, puzzle objects and
- * pits. Boxes `{ min, max }`; a pit's is marked `only: 'skirt'`, as the wall above it carries on.
+ * Everything in a room that trim and steel must not cover: what it keeps clear anyway, and what it is dressed with.
+ * Boxes `{ min, max }` (see fixedKeepOuts).
  */
 export function keepOuts(room) {
-  const { cfg, origin } = room;
-  const out = [];
-  const add = (x0, y0, z0, x1, y1, z1, only) =>
-    out.push({ min: [x0 + origin.x, y0, z0 + origin.z], max: [x1 + origin.x, y1, z1 + origin.z], only });
-  const hd = cfg.d / 2;
-
-  const opening = DOOR_WIDTH / 2 + FRAME;
-  add((cfg.entranceX ?? 0) - opening, 0, hd - 0.45, (cfg.entranceX ?? 0) + opening, DOOR_HEIGHT, hd + 0.45);
-  const exitX = cfg.exitX ?? 0;
-  if (room.kind !== 'escape') add(exitX - opening, 0, -hd - 0.45, exitX + opening, DOOR_HEIGHT, -hd + 0.45);
-  const signX = room.kind === 'escape' ? 0 : exitX;
-  const signY = room.kind === 'escape' ? 4.2 : Math.min(room.h - 0.5, 4);
-  add(signX - 1.2, signY - 0.3, -hd + 0.2, signX + 1.2, signY + 0.3, -hd + 0.25);
-
-  for (const o of cfg.objects ?? []) {
-    if (o.min && o.max) {
-      add(o.min[0] - 0.35, 0, o.min[2] - 0.35, o.max[0] + 0.35, Math.max(o.max[1], 0.5) + 0.15, o.max[2] + 0.35);
-      continue;
-    }
-    const [x, y, z] = o.pos;
-    if (o.type === 'door') {
-      const half = (o.width ?? DOOR_WIDTH) / 2 + FRAME;
-      const deep = (o.thickness ?? 0.35) / 2 + 0.2;
-      if (o.axis === 'z') add(x - deep, y, z - half, x + deep, y + DOOR_HEIGHT, z + half);
-      else add(x - half, y, z - deep, x + half, y + DOOR_HEIGHT, z + deep);
-    } else if (o.type === 'switch' || o.type === 'button') {
-      add(x - 0.45, y, z - 0.45, x + 0.45, y + 1.7, z + 0.45);
-    } else if (o.type === 'node') {
-      add(x - 0.6, y, z - 0.6, x + 0.6, y + 2.2, z + 0.6);
-    } else if (o.type === 'plate' || o.type === 'furnace') {
-      const hx = (Array.isArray(o.size) ? o.size[0] : o.size ?? 2.4) / 2;
-      const hz = (Array.isArray(o.size) ? o.size[1] : o.size ?? 2.4) / 2;
-      add(x - hx, y - 0.1, z - hz, x + hx, y + 0.1, z + hz);
-    } else if (o.type === 'platform') {
-      const hx = (o.size?.[0] ?? 3) / 2;
-      const hz = (o.size?.[1] ?? 3) / 2;
-      const to = o.to ?? o.pos;
-      add(Math.min(x, to[0]) - hx, Math.min(y, to[1]) - 0.4, Math.min(z, to[2]) - hz,
-        Math.max(x, to[0]) + hx, Math.max(y, to[1]) + 0.3, Math.max(z, to[2]) + hz);
-    }
-  }
-
-  // The same seeded plan the dressing is built from. A thinner plan (touch screens) only leaves props out.
-  for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+  const { origin } = room;
+  const out = fixedKeepOuts(room);
+  // The same seeded plan the dressing is built from. A thinner plan (Low) only leaves props out.
+  for (const p of piecesOf(room)) {
     const spec = KIT_CATALOG[p.name];
     if (spec.slot === 'ceiling') continue;
     const f = decorFootprint(p, spec);
-    add(f.minX, p.y + (spec.bottom ?? 0), f.minZ, f.maxX, p.y + spec.top, f.maxZ);
+    out.push({ min: [f.minX + origin.x, p.y + (spec.bottom ?? 0), f.minZ + origin.z], max: [f.maxX + origin.x, p.y + spec.top, f.maxZ + origin.z] });
   }
-  for (const p of cfg.pits ?? []) add(p[0], -20, p[1], p[2], 20, p[3], 'skirt');
   return out;
 }
 
 /** What the wall steel of a room is laid out in (see wallSteel). */
 export function roomArea(room) {
-  const { walls, blocks, glass, floors } = room.geometry;
+  const { walls, blocks, glass } = room.geometry;
   const solids = [...walls, ...blocks, ...glass];
   const keep = keepOuts(room);
   // The rail runs up to a roundel from both sides and stops, so the roundel reads in front of it.
   for (const r of roundels(room, solids, keep)) {
     const { min, max } = spaceOf(r);
-    keep.push({ min: [r.x - ROUNDEL_CUT, min[1], min[2]], max: [r.x + ROUNDEL_CUT, max[1], max[2]], snug: true });
+    keep.push({ min: [r.x - ROUNDEL_CUT, min[1], min[2]], max: [r.x + ROUNDEL_CUT, max[1], max[2]], snug: true, roundel: true });
   }
-  // The floor conduits: one that runs along a wall's face would be lost inside a skirting.
-  const half = CONDUIT_WIDTH / 2 + 0.01;
-  const conduits = conduitRoutes(room)
-    .flatMap((route) => route.legs)
-    .map(([x0, z0, x1, z1]) => ({ min: [Math.min(x0, x1) - half, 0, Math.min(z0, z1) - half], max: [Math.max(x0, x1) + half, 0.03, Math.max(z0, z1) + half] }));
-  return { bounds: room.bounds, height: room.h, walls, solids, floors, keep, conduits };
+  return fixedArea(room, keep);
 }
 
 /** The same for a corridor: its two side walls, between the walls of the rooms at its ends and clear of their doors. */

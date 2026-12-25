@@ -66,7 +66,7 @@ function coverables(room) {
     }
     if (o.type === 'laser') add('laser', o.min[0] - 0.16, 0, o.min[2] - 0.16, o.max[0] + 0.16, Math.max(o.max[1], 0.43), o.max[2] + 0.16);
   }
-  for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+  for (const p of planDecor(room, KIT_CATALOG, mulberry32(cfg.id))) {
     const spec = KIT_CATALOG[p.name];
     if (spec.slot === 'ceiling') continue;
     const f = decorFootprint(p, spec);

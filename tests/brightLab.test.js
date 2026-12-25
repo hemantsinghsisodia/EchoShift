@@ -194,9 +194,10 @@ describe('light anchors and ceiling dressing', () => {
 
   it('keeps ceiling dressing off the lamp faces', () => {
     let ceilingPieces = 0;
-    for (const cfg of ROOM_CONFIGS) {
+    for (const room of new Simulation().rooms) {
+      const { cfg } = room;
       const lamps = ceilingPanels({ minX: -cfg.w / 2, maxX: cfg.w / 2, minZ: -cfg.d / 2, maxZ: cfg.d / 2 });
-      for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+      for (const p of planDecor(room, KIT_CATALOG, mulberry32(cfg.id))) {
         if (p.slot !== 'ceiling') continue;
         ceilingPieces++;
         const box = decorFootprint(p, KIT_CATALOG[p.name]);

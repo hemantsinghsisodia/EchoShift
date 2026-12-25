@@ -82,7 +82,7 @@ function coverables(room) {
         Math.max(x, to[0]) + sx / 2, Math.max(y, to[1]) + 0.2, Math.max(z, to[2]) + sz / 2);
     }
   }
-  for (const p of planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id))) {
+  for (const p of planDecor(room, KIT_CATALOG, mulberry32(cfg.id))) {
     const spec = KIT_CATALOG[p.name];
     if (spec.slot === 'ceiling') continue;
     const f = decorFootprint(p, spec);

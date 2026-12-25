@@ -8,6 +8,7 @@ import { bakeLabMap, useLabMap } from './LabMap.js';
 import { accentColors } from './ViewParts.js';
 import { buildWallSteel } from './WallSteel.js';
 import { labAreas } from './RoomTrim.js';
+import { contactBoxes } from './LabDecor.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -234,7 +235,8 @@ export function buildLabGeometry(sim, mats, geos) {
     // Rails, posts, skirting and cornice, in one mesh. Drawn only: the walls' collision boxes are all there is to touch.
     steel: buildWallSteel(labAreas(sim.rooms, sim.corridors), mats.steel),
   };
-  useLabMap(mats.lab, bakeLabMap(sim.rooms, sim.corridors));
+  // The floor is shaded round the equipment too, so it does not seem to float.
+  useLabMap(mats.lab, bakeLabMap(sim.rooms, sim.corridors, undefined, contactBoxes(sim.rooms)));
   if (glass.items.length) {
     meshes.glass = glass.build(geos.box, mats.glass);
     meshes.glass.renderOrder = 4;

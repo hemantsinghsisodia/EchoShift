@@ -60,10 +60,13 @@ function blur(plane, width, height, sigma) {
   pass(tmp, plane, width, height, width, 1);
 }
 
-/** Bake the map of every room and corridor. `sample(x, z)` reads it back the way the shader does (bilinear, 0..1). */
-export function bakeLabMap(rooms, corridors, texel = LAB_TEXEL) {
+/**
+ * Bake the map of every room and corridor. `sample(x, z)` reads it back the way the shader does (bilinear, 0..1).
+ * `standing` are more boxes to shade the floor around, with nothing solid about them: the equipment against the walls.
+ */
+export function bakeLabMap(rooms, corridors, texel = LAB_TEXEL, standing = []) {
   const walls = [...rooms.flatMap((r) => r.geometry.walls), ...corridors.flatMap((c) => c.walls)].filter(standsOnFloor);
-  const blocks = rooms.flatMap((r) => r.geometry.blocks).filter(standsOnFloor);
+  const blocks = [...rooms.flatMap((r) => r.geometry.blocks), ...standing].filter(standsOnFloor);
   const lamps = [...rooms.flatMap((r) => ceilingPanels(r.bounds)), ...corridors.map(corridorLamp)];
   const boxes = [...walls, ...blocks];
   const originX = Math.min(...boxes.map((b) => b.min[0])) - MARGIN;

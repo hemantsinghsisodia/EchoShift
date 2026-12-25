@@ -23,7 +23,9 @@ const PUZZLE_NODES = [
 const PROP_NODES = [
   'decor_pipe', 'decor_elbow', 'decor_cable', 'decor_rack', 'decor_console', 'decor_vent', 'decor_vent_fan',
   'decor_conduit', 'decor_placard', 'decor_crate', 'decor_canister', 'decor_pillar', 'decor_duct', 'decor_truss',
-  'decor_ceiling_vent',
+  'decor_ceiling_vent', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet', 'decor_bench_unit',
+  'decor_run_clamp', 'decor_run_flange', 'decor_run_elbow', 'decor_run_tee', 'decor_tray', 'decor_tray_rod',
+  'decor_tray_end', 'decor_tray_bend', 'decor_tray_tie',
 ];
 
 const parse = () =>
@@ -49,7 +51,7 @@ const boxOf = (name) => {
 
 describe('lab kit file', () => {
   it('stays small', () => {
-    expect(fs.statSync(FILE).size).toBeLessThan(1.2 * 1024 * 1024);
+    expect(fs.statSync(FILE).size).toBeLessThan(1024 * 1024);
   });
 
   it('has every part', () => {
@@ -230,8 +232,9 @@ describe('dressing from the kit', () => {
 
   it('puts grilles on the bare ceilings, sparsely', () => {
     let vents = 0;
-    for (const cfg of ROOM_CONFIGS) {
-      const ceiling = planDecor(cfg, KIT_CATALOG, mulberry32(cfg.id)).filter((p) => p.slot === 'ceiling');
+    for (const room of buildLab(ROOM_CONFIGS).rooms) {
+      const { cfg } = room;
+      const ceiling = planDecor(room, KIT_CATALOG, mulberry32(cfg.id)).filter((p) => p.slot === 'ceiling');
       expect(ceiling.length, cfg.name).toBeLessThanOrEqual(Math.floor((cfg.w * cfg.d) / 40));
       vents += ceiling.filter((p) => p.name === 'decor_ceiling_vent').length;
     }

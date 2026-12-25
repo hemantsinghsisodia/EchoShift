@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ceilingPanels } from './CeilingPanels.js';
 import { createPropKit, createKitMaterial } from './PropKit.js';
-import { RAIL } from './Materials.js';
+import { planFittings, smallRng, themeOf } from './RoomFittings.js';
+import { buildRunGeometry } from './FittingRuns.js';
 import { COLORS, DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -18,6 +19,11 @@ export const KIT_CATALOG = {
   decor_vent: { slot: 'wall', depth: 0.08, width: 0.85, bottom: 0.165, top: 0.94, role: 'root' },
   decor_conduit: { slot: 'wall', depth: 0.12, width: 1.2, bottom: 0.34, top: 0.63, role: 'root' },
   decor_placard: { slot: 'wall', depth: 0.03, width: 0.45, bottom: 0.55, top: 0.83, role: 'root' },
+  decor_bank: { slot: 'wall', depth: 0.28, width: 2.2, bottom: 0, top: 2.1, role: 'root' },
+  decor_tanks: { slot: 'wall', depth: 0.3, width: 1.3, bottom: 0, top: 2.16, role: 'root' },
+  decor_display: { slot: 'wall', depth: 0.08, width: 1.9, bottom: 0, top: 1.0, role: 'root' },
+  decor_cabinet: { slot: 'wall', depth: 0.26, width: 0.9, bottom: 0, top: 1.9, role: 'root' },
+  decor_bench_unit: { slot: 'wall', depth: 0.3, width: 1.8, bottom: 0, top: 1.28, role: 'root' },
   decor_crate: { slot: 'floor', depth: 0.55, width: 0.7, top: 0.46, role: 'root' },
   decor_canister: { slot: 'floor', depth: 0.36, width: 0.36, top: 0.9, role: 'root' },
   decor_pillar: { slot: 'floor', depth: 0.24, width: 0.28, top: 2.07, role: 'root' },
@@ -26,34 +32,13 @@ export const KIT_CATALOG = {
   decor_ceiling_vent: { slot: 'ceiling', depth: 0.9, width: 0.9, top: 0, hang: 0.04, role: 'root' },
 };
 
-const THEMES = {
-  lab: ['decor_console', 'decor_rack', 'decor_placard', 'decor_cable', 'decor_pipe', 'decor_ceiling_vent'],
-  security: ['decor_vent', 'decor_conduit', 'decor_placard', 'decor_pipe', 'decor_ceiling_vent'],
-  industrial: ['decor_pipe', 'decor_elbow', 'decor_crate', 'decor_canister', 'decor_duct'],
-  data: ['decor_rack', 'decor_cable', 'decor_console', 'decor_placard', 'decor_ceiling_vent'],
-  reactor: ['decor_pipe', 'decor_canister', 'decor_pillar', 'decor_truss', 'decor_duct'],
-};
-
-const THEME_BY_ID = {
-  1: 'lab',
-  2: 'lab',
-  3: 'security',
-  4: 'security',
-  5: 'industrial',
-  6: 'data',
-  7: 'data',
-  8: 'reactor',
-  9: 'lab',
-};
-
-const WALL_FACE = 0.2;
-const CORNER = 0.5;
 const OBJECT_PAD = 1.8;
 const DOOR_PAD = 1.2;
 const PIT_PAD = 0;
 const WALL_PAD = 0.25;
-/** At most one ceiling piece per this many square metres. */
+/** At most one ceiling piece per this many square metres, and no more than this many in the biggest room. */
 const CEILING_AREA = 40;
+const CEILING_MOST = 12;
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -152,41 +137,28 @@ function doorAabbs(cfg) {
   return doors;
 }
 
-function themeNames(cfg, catalog) {
-  const theme = cfg.decor?.theme ?? THEME_BY_ID[cfg.id] ?? 'lab';
-  const names = (THEMES[theme] ?? THEMES.lab).filter((n) => catalog[n] && catalog[n].role !== 'fan');
-  return {
-    wall: names.filter((n) => catalog[n].slot === 'wall'),
-    floor: names.filter((n) => catalog[n].slot === 'floor'),
-    ceiling: names.filter((n) => catalog[n].slot === 'ceiling'),
-  };
-}
-
 /**
- * Seeded, render-only dressing. Positions are room-local. The same cfg and rng sequence
- * always return the same list. density below 1 drops candidates in rng order.
+ * The grilles, ducts and trusses on the ceiling: a sparse grid clear of the lamps, the trays and everything below that
+ * they may not hang over.
  */
-export function planDecor(cfg, catalog, rng, { density = 1 } = {}) {
-  const names = themeNames(cfg, catalog);
+function planCeiling(room, catalog, rng, trays) {
+  const { cfg } = room;
+  const names = themeOf(cfg).ceiling.filter((n) => catalog[n]);
   const hw = cfg.w / 2;
   const hd = cfg.d / 2;
-  const h = cfg.h ?? 5;
+  const h = room.h;
   const objects = puzzleAabbs(cfg);
   const doors = doorAabbs(cfg);
   const pits = (cfg.pits ?? []).map((p) => aabb(p[0], p[1], p[2], p[3]));
   const solids = [...(cfg.blocks ?? []), ...(cfg.glass ?? []), ...(cfg.walls ?? [])].map((b) => aabb(b[0], b[2], b[3], b[5]));
   const lamps = ceilingPanels({ minX: -hw, maxX: hw, minZ: -hd, maxZ: hd }).map((l) => aabb(l.x - l.w / 2, l.z - l.d / 2, l.x + l.w / 2, l.z + l.d / 2));
-  const out = [];
+  const cables = trays.map((t) => (t.axis === 'x' ? aabb(t.a, t.c - 0.22, t.b, t.c + 0.22) : aabb(t.c - 0.22, t.a, t.c + 0.22, t.b)));
 
   function blocked(p, spec) {
     const box = decorFootprint(p, spec);
     if (box.minX < -hw - 0.02 || box.maxX > hw + 0.02 || box.minZ < -hd - 0.02 || box.maxZ > hd + 0.02) return true;
-    if (spec.slot === 'ceiling') {
-      for (const lamp of lamps) if (overlaps(box, lamp, 0.15)) return true;
-    } else {
-      const top = p.y + spec.top;
-      if (p.y < -0.02 || top > h + 0.02) return true;
-    }
+    for (const lamp of lamps) if (overlaps(box, lamp, 0.15)) return true;
+    for (const cable of cables) if (overlaps(box, cable, 0.1)) return true;
     for (const pit of pits) if (overlaps(box, pit, PIT_PAD)) return true;
     for (const door of doors) if (overlaps(box, door, DOOR_PAD)) return true;
     for (const o of objects) if (overlaps(box, o, OBJECT_PAD)) return true;
@@ -194,72 +166,65 @@ export function planDecor(cfg, catalog, rng, { density = 1 } = {}) {
     return false;
   }
 
-  function add(name, x, y, z, rotY) {
-    const spec = catalog[name];
-    if (!spec || rng() > density) return;
-    const p = { name, slot: spec.slot, x, y, z, rotY };
-    if (!blocked(p, spec)) out.push(p);
-  }
-
-  /** A height that would put a prop across the rail is raised until the prop stands just above it. */
-  const clearOfRail = (y, spec) => (y + spec.bottom < RAIL.hi && y + spec.top > RAIL.lo ? RAIL.hi + 0.02 - spec.bottom : y);
-
-  function wallY(spec) {
-    if (spec.top >= 1.5) return 0;
-    const choices = [0.25, 1.1, 1.75].map((y) => clearOfRail(y, spec)).filter((y) => y + spec.top <= h - 0.15);
-    if (!choices.length) return 0;
-    return choices[Math.floor(rng() * choices.length)];
-  }
-
-  function walkWall(along0, along1, rotY, place) {
-    const pool = names.wall;
-    const floors = names.floor;
-    if (!pool.length && !floors.length) return;
-    let cursor = along0 + CORNER;
-    const end = along1 - CORNER;
-    let i = 0;
-    while (cursor < end - 0.15) {
-      const useFloor = floors.length > 0 && i % 4 === 3;
-      const list = useFloor ? floors : pool;
-      if (!list.length) break;
-      const name = list[i % list.length];
-      const spec = catalog[name];
-      if (cursor + spec.width > end) break;
-      const center = cursor + spec.width / 2;
-      cursor += spec.width + 0.5;
-      i += 1;
-      const y = useFloor ? 0 : wallY(spec);
-      place(name, center, y, rotY);
+  const fitted = [];
+  let row = 0;
+  for (let z = -hd + 1.3; names.length && z <= hd - 1.3; z += 2.6) {
+    let col = 0;
+    for (let x = -hw + 1.3; x <= hw - 1.3; x += 2.8) {
+      const name = names[(row + col) % names.length];
+      const rotY = col % 2 === 0 ? 0 : Math.PI / 2;
+      // The grille is small: where a lamp or a keep-out takes its spot, it can slip half a step along.
+      const slips = name === 'decor_ceiling_vent' && blocked({ x, y: h, z, rotY }, catalog[name]);
+      const p = { name, slot: 'ceiling', x, y: h, z: slips ? z + 1.3 : z, rotY, big: false };
+      if (!blocked(p, catalog[name])) fitted.push(p);
+      col += 1;
     }
+    row += 1;
   }
+  // Keep the ceiling sparse, dropping pieces evenly so the rest still spread over the whole room.
+  const keep = Math.min(fitted.length, CEILING_MOST, Math.floor((cfg.w * cfg.d) / CEILING_AREA));
+  return Array.from({ length: keep }, (_, i) => fitted[Math.floor(((i + 0.5) * fitted.length) / keep)]);
+}
 
-  walkWall(-hw, hw, Math.PI, (name, x, y, rotY) => add(name, x, y, hd - WALL_FACE, rotY));
-  walkWall(-hw, hw, 0, (name, x, y, rotY) => add(name, x, y, -hd + WALL_FACE, rotY));
-  walkWall(-hd, hd, -Math.PI / 2, (name, z, y, rotY) => add(name, hw - WALL_FACE, y, z, rotY));
-  walkWall(-hd, hd, Math.PI / 2, (name, z, y, rotY) => add(name, -hw + WALL_FACE, y, z, rotY));
+/**
+ * Seeded, render-only dressing of a room: the equipment, its pipe runs and cable trays (see planFittings) and the
+ * ceiling pieces. Positions are room-local. The same room and rng sequence always give the same plan. density below 1
+ * keeps the big equipment and its runs and leaves the small things out.
+ */
+export function planRoom(room, catalog, rng, { density = 1 } = {}) {
+  const plan = planFittings(room, catalog, rng, { density });
+  if (density >= 1) plan.pieces.push(...planCeiling(room, catalog, smallRng(room.cfg.id + 100), plan.trays));
+  return plan;
+}
 
-  if (names.ceiling.length) {
-    const first = out.length;
-    let row = 0;
-    for (let z = -hd + 1.3; z <= hd - 1.3; z += 2.6) {
-      let col = 0;
-      for (let x = -hw + 1.3; x <= hw - 1.3; x += 2.8) {
-        const name = names.ceiling[(row + col) % names.ceiling.length];
-        const rotY = col % 2 === 0 ? 0 : Math.PI / 2;
-        // The grille is small: where a lamp or a keep-out takes its spot, it can slip half a step along.
-        const slips = name === 'decor_ceiling_vent' && blocked({ x, y: h, z, rotY }, catalog[name]);
-        add(name, x, h, slips ? z + 1.3 : z, rotY);
-        col += 1;
-      }
-      row += 1;
-    }
-    // Keep the ceiling sparse, dropping pieces evenly so the rest still spread over the whole room.
-    const fitted = out.splice(first);
-    const keep = Math.min(fitted.length, Math.floor((cfg.w * cfg.d) / CEILING_AREA));
-    for (let i = 0; i < keep; i++) out.push(fitted[Math.floor(((i + 0.5) * fitted.length) / keep)]);
-  }
+const plans = new WeakMap();
 
-  return out;
+/** The pieces of a room's full plan, worked out once: the wall steel, the trim and the floor's shade all ask for it. */
+export function piecesOf(room) {
+  if (!plans.has(room)) plans.set(room, planDecor(room, KIT_CATALOG, mulberry32(room.cfg.id)));
+  return plans.get(room);
+}
+
+/** The placed pieces of a room's plan. */
+export function planDecor(room, catalog, rng, options) {
+  return planRoom(room, catalog, rng, options).pieces;
+}
+
+/** World boxes of the pieces that stand on the floor, for the lab map to shade the floor around (see bakeLabMap). */
+export function contactBoxes(rooms) {
+  return rooms.flatMap((room) =>
+    piecesOf(room)
+      // The big ones only: they are there on every tier.
+      .filter((p) => p.big && p.y < 0.01)
+      .map((p) => {
+        const spec = KIT_CATALOG[p.name];
+        const f = decorFootprint(p, spec);
+        return {
+          min: [f.minX + room.origin.x, 0, f.minZ + room.origin.z],
+          max: [f.maxX + room.origin.x, spec.top, f.maxZ + room.origin.z],
+        };
+      }),
+  );
 }
 
 let kitPromise = null;
@@ -284,9 +249,14 @@ export function loadLabKit() {
   return kitPromise;
 }
 
+/** Flat or small things, whose shadows would not be seen: the rest cast them. */
+const NO_SHADOW = new Set([
+  'decor_display', 'decor_placard', 'decor_console', 'decor_vent', 'decor_conduit', 'decor_truss', 'decor_ceiling_vent',
+]);
+
 /**
- * One instanced mesh per prop and room, plus a spinning fan mesh. Missing kit meshes are skipped.
- * Returns null when nothing could be built.
+ * One instanced mesh per prop and room, one mesh of runs and trays per room, plus a spinning fan mesh. Missing kit
+ * meshes are skipped. Returns null when nothing could be built.
  */
 export function buildDecor(gltf, rooms, quality = 'high') {
   const kit = createPropKit(gltf);
@@ -303,10 +273,13 @@ export function buildDecor(gltf, rooms, quality = 'high') {
 
   const buckets = new Map();
   const vents = [];
+  const runs = [];
   for (const room of rooms) {
-    const placed = planDecor(room.cfg, KIT_CATALOG, mulberry32(room.cfg.id), { density });
+    const plan = planRoom(room, KIT_CATALOG, mulberry32(room.cfg.id), { density });
     const accent = new THREE.Color(COLORS[room.cfg.accent] ?? COLORS.blue);
-    for (const p of placed) {
+    const geometry = buildRunGeometry(kit, plan.elements);
+    if (geometry) runs.push({ geometry, room: room.index, origin: room.origin, color: accent });
+    for (const p of plan.pieces) {
       if (!kit.has(p.name)) continue;
       const world = {
         name: p.name,
@@ -340,7 +313,19 @@ export function buildDecor(gltf, rooms, quality = 'high') {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-    mesh.castShadow = true;
+    mesh.castShadow = !NO_SHADOW.has(name);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+
+  // A single instance, so the runs take the room's accent and the same program as the other kit parts.
+  for (const { geometry, room, origin, color } of runs) {
+    const mesh = new THREE.InstancedMesh(geometry, material, 1);
+    mesh.name = 'decor_runs';
+    mesh.userData.room = room;
+    mesh.setMatrixAt(0, m.makeTranslation(origin.x, 0, origin.z));
+    mesh.setColorAt(0, color);
+    mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     group.add(mesh);
   }
@@ -370,7 +355,6 @@ export function buildDecor(gltf, rooms, quality = 'high') {
     if (fans.instanceColor) fans.instanceColor.needsUpdate = true;
     fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     fans.computeBoundingSphere();
-    fans.castShadow = true;
     fans.receiveShadow = true;
     group.add(fans);
   }

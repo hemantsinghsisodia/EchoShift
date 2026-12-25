@@ -2633,6 +2633,162 @@ def skylight_frame(g):
             box(g, 'steel', SKY_HUB + 0.02, SKY_R - 0.09, -0.025, 0.025, -0.022, 0.022, bevel=0, skip={'+y', '-x', '+x'})
 
 
+# ---- triad ------------------------------------------------------------------------------------------------------------
+# Room 7's emblem, on the inner wall beside the gate (TriadView): three woven rings, one for each plate, on a rounded
+# triangle of a plate, with a three-sided lens in the middle. Origin at the emblem's middle on the wall's face, +z into
+# the room. Numbers match TRIAD in src/render/TriadView.js.
+
+TRIAD_SPREAD = 0.45  # each ring's middle from the middle of the three
+TRIAD_CENTRE = -0.1125  # which sits this far below the emblem's
+TRIAD_CENTRES = [(TRIAD_SPREAD * math.cos(math.radians(a)), TRIAD_CENTRE + TRIAD_SPREAD * math.sin(math.radians(a)))
+                 for a in (210, 330, 90)]  # left, right, top
+TRIAD_RADIUS, TRIAD_HALF = 0.675, 0.065  # a ring's middle line, and half its width
+TRIAD_LIP = 0.027  # from the middle line to the flanges' inner edges: the light shows between them
+TRIAD_SEG = 32
+TRIAD_BACK, TRIAD_PANEL = 0.048, 0.076  # the plate's back, clear of the wall's rail, and its face
+TRIAD_LOW, TRIAD_HIGH = 0.110, 0.153  # a ring's face where it passes under another, and where over
+TRIAD_THICK = 0.034
+TRIAD_SUNK = 0.005  # the light below the flanges' face
+TRIAD_LEVEL = 11  # degrees to either side of a crossing that a ring stays level
+TRIAD_EDGE = 0.84  # the plate's edge from the rings' middles
+
+
+def triad_crossings(i):
+    """(angle in degrees, over) of each place ring i crosses another, by angle: each passes over the next."""
+    out = []
+    ax, ay = TRIAD_CENTRES[i]
+    for j in (k for k in range(3) if k != i):
+        bx, by = TRIAD_CENTRES[j]
+        d = math.hypot(bx - ax, by - ay)
+        h = math.sqrt(TRIAD_RADIUS ** 2 - (d / 2) ** 2)
+        for side in (-1, 1):
+            px = (ax + bx) / 2 - side * h * (by - ay) / d
+            py = (ay + by) / 2 + side * h * (bx - ax) / d
+            out.append((math.degrees(math.atan2(py - ay, px - ax)) % 360, j == (i + 1) % 3))
+    return sorted(out)
+
+
+def triad_height(i, angle):
+    """The face of ring i at `angle` (degrees): level where it crosses another, eased from one level to the other."""
+    marks = triad_crossings(i)
+    marks = [(marks[-1][0] - 360, marks[-1][1]), *marks, (marks[0][0] + 360, marks[0][1])]
+    angle %= 360
+    for (a, over_a), (b, over_b) in zip(marks, marks[1:]):
+        if a <= angle <= b:
+            t = min(1.0, max(0.0, (angle - a - TRIAD_LEVEL) / (b - a - 2 * TRIAD_LEVEL)))
+            low, high = (TRIAD_HIGH if over else TRIAD_LOW for over in (over_a, over_b))
+            return low + (high - low) * t * t * (3 - 2 * t)
+
+
+def triad_point(i, r, angle, drop=0.0):
+    cx, cy = TRIAD_CENTRES[i]
+    a = math.radians(angle)
+    return (cx + r * math.cos(a), cy + r * math.sin(a), triad_height(i, angle) - drop)
+
+
+def triad_face(g, mat, i, inner, outer, drop=0.0):
+    """A strip of ring i's face between two radii, `drop` below it, tilting where the ring climbs."""
+    def vertex(r, angle):
+        slope = (triad_height(i, angle + 1) - triad_height(i, angle - 1)) / (math.radians(2) * r)
+        a = math.radians(angle)
+        return g.v(triad_point(i, r, angle, drop), (slope * math.sin(a), -slope * math.cos(a), 1))
+
+    for s in range(TRIAD_SEG):
+        a0, a1 = 360 * s / TRIAD_SEG, 360 * (s + 1) / TRIAD_SEG
+        g.quad(vertex(outer, a0), vertex(outer, a1), vertex(inner, a1), vertex(inner, a0), mat)
+
+
+def triad_side(g, mat, i, r, out):
+    """Ring i's wall at radius `r`, looking away from its middle (`out` 1) or toward it (-1). It has no underside: the
+    camera is never behind it."""
+    def vertex(angle, drop):
+        a = math.radians(angle)
+        return g.v(triad_point(i, r, angle, drop), (out * math.cos(a), out * math.sin(a), 0))
+
+    for s in range(TRIAD_SEG):
+        a0, a1 = 360 * s / TRIAD_SEG, 360 * (s + 1) / TRIAD_SEG
+        g.quad(vertex(a0, 0), vertex(a1, 0), vertex(a1, TRIAD_THICK), vertex(a0, TRIAD_THICK), mat)
+
+
+def triad_triangle(r):
+    """The corners of the lens, or of its bezel, `r` from the middle of the three rings, one straight up."""
+    return [(r * math.cos(math.radians(a)), TRIAD_CENTRE + r * math.sin(math.radians(a))) for a in (90, 210, 330)]
+
+
+def triad_edge(rho, steps=8):
+    """The plate's edge `rho` out from the rings' middles: three arcs joined by straight runs, each point with its way out."""
+    out = []
+    for i, start in ((2, 30), (0, 150), (1, 270)):
+        cx, cy = TRIAD_CENTRES[i]
+        for k in range(steps + 1):
+            a = math.radians(start + 120 * k / steps)
+            out.append(((cx + rho * math.cos(a), cy + rho * math.sin(a)), (math.cos(a), math.sin(a))))
+    return out
+
+
+@part('triad_plate', ground='wall')
+def triad_plate(g):
+    def rim(mat, outer, z0, inner, z1, lean):
+        """The band from the outline `outer` at z0 to `inner` at z1, facing out by `lean` and forward by the rest."""
+        low, high = triad_edge(outer), triad_edge(inner)
+        for k in range(len(low)):
+            j = (k + 1) % len(low)
+            corners = ((low[k], z0), (low[j], z0), (high[j], z1), (high[k], z1))
+            g.quad(*[g.v((p[0], p[1], z), (n[0] * lean, n[1] * lean, 1 - lean)) for (p, n), z in corners], mat)
+
+    # A charcoal edge with a chamfer and a flat rim round a pale enamel panel.
+    rim('metal', TRIAD_EDGE, TRIAD_BACK, TRIAD_EDGE, TRIAD_PANEL - 0.006, 1.0)
+    rim('metal', TRIAD_EDGE, TRIAD_PANEL - 0.006, TRIAD_EDGE - 0.006, TRIAD_PANEL, 0.5)
+    rim('metal', TRIAD_EDGE - 0.006, TRIAD_PANEL, TRIAD_EDGE - 0.06, TRIAD_PANEL, 0.0)
+    face = [g.v((p[0], p[1], TRIAD_PANEL), (0, 0, 1)) for p, _ in triad_edge(TRIAD_EDGE - 0.06)]
+    for k in range(1, len(face) - 1):
+        g.tri(face[0], face[k], face[k + 1], 'paint')
+    # Brass bolts: in the panel where the rings leave most room, and on the rim at the three corners.
+    for a in (30, 150, 270):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        hexhead(g, (0.965 * c, TRIAD_CENTRE + 0.965 * s, TRIAD_PANEL), 'z', r=0.028, h=0.012)
+    for a in (90, 210, 330):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        r = TRIAD_SPREAD + TRIAD_EDGE - 0.033
+        hexhead(g, (r * c, TRIAD_CENTRE + r * s, TRIAD_PANEL), 'z', r=0.02, h=0.01)
+    # Two blocks that hold it off the wall, under the rail that runs behind it.
+    for x in (-0.6, 0.6):
+        box(g, 'metal', x - 0.05, x + 0.05, -0.8, -0.7, 0, TRIAD_BACK, bevel=0, skip={'-z', '+z'})
+
+
+@part('triad_rings', ground='wall')
+def triad_rings(g):
+    for i in range(3):
+        triad_side(g, 'steel', i, TRIAD_RADIUS + TRIAD_HALF, 1)
+        triad_face(g, 'steel', i, TRIAD_RADIUS + TRIAD_LIP, TRIAD_RADIUS + TRIAD_HALF)
+        triad_face(g, 'steel', i, TRIAD_RADIUS - TRIAD_HALF, TRIAD_RADIUS - TRIAD_LIP)
+        triad_side(g, 'steel', i, TRIAD_RADIUS - TRIAD_HALF, -1)
+    # The lens' brass bezel: its front, its outside and the wall of the seat.
+    outer, inner = triad_triangle(0.2), triad_triangle(0.145)
+    front = TRIAD_PANEL + 0.018
+    for k in range(3):
+        j = (k + 1) % 3
+        a = math.radians(150 + 120 * k)  # the way the side from corner k to the next looks
+        away = (math.cos(a), math.sin(a), 0)
+        quad(g, 'brass', (*outer[k], front), (*outer[j], front), (*inner[j], front), (*inner[k], front), (0, 0, 1))
+        quad(g, 'brass', (*outer[k], TRIAD_PANEL), (*outer[j], TRIAD_PANEL), (*outer[j], front), (*outer[k], front), away)
+        quad(g, 'brass', (*inner[k], front), (*inner[j], front), (*inner[j], front - 0.006), (*inner[k], front - 0.006),
+             (-away[0], -away[1], 0))
+
+
+@part('triad_strip_state')
+def triad_strip_state(g):
+    # Each ring's light, its edges under the flanges, and the lens. The game tells them apart by where they are.
+    for i in range(3):
+        triad_face(g, 'state', i, TRIAD_RADIUS - TRIAD_LIP - 0.01, TRIAD_RADIUS + TRIAD_LIP + 0.01, drop=TRIAD_SUNK)
+    corners = triad_triangle(0.145)
+    apex = Vector((0, TRIAD_CENTRE, 0.106))
+    for k in range(3):
+        a, b = (Vector((*corners[j % 3], TRIAD_PANEL + 0.012)) for j in (k, k + 1))
+        normal = (b - a).cross(apex - a)
+        g.tri(g.v(a, normal), g.v(b, normal), g.v(apex, normal), 'state')
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2804,11 +2960,14 @@ def check_budgets(tris):
         ('vault_strip_state', tris['vault_strip_state'], 16),
         ('skylight_collar', tris['skylight_collar'], 340),
         ('skylight_frame', tris['skylight_frame'], 360),
+        ('triad_plate', tris['triad_plate'], 320),
+        ('triad_rings', tris['triad_rings'], 800),
+        ('triad_strip_state', tris['triad_strip_state'], 200),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
                'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_',
-               'vault_', 'skylight_')
+               'vault_', 'skylight_', 'triad_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -3308,6 +3467,71 @@ def skylight_views(out_dir, parts):
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def triad_views(out_dir, parts):
+    """
+    The emblem on the wall right of room 7's gate, in a stand-in for the room with the gate shut, the rail and the post
+    behind it, the racks beyond and the pipes over it: from the entrance, from close and aslant, with no plate held,
+    with two and with all three.
+    """
+    scene = bpy.context.scene
+    face, at = -6.8, (3.6, 2.25, -6.8)
+
+    def placed(name, where, **kw):
+        copy = parts[name].copy()
+        scene.collection.objects.link(copy)
+        copy.matrix_world = game_matrix(offset=where, **kw)
+        copy.hide_render = False
+        return copy
+
+    lit = glow_material('Preview_Triad_Lit', (0.02, 1.0, 0.2), 1.35)
+    dim = glow_material('Preview_Triad_Dim', (0.023, 0.152, 1.0), 0.8)
+    off = glow_material('Preview_Triad_Off', (0.01, 0.016, 0.033), 1.0)
+    for held, label in (((), 'none'), ((0, 2), 'two'), ((0, 1, 2), 'all')):
+        items = [placed('triad_plate', at), placed('triad_rings', at), placed('triad_strip_state', at)]
+        strip = items[-1]
+        strip.data = strip.data.copy()
+        strip.data.materials.clear()
+        for material in (lit, dim, off):
+            strip.data.materials.append(material)
+        for polygon in strip.data.polygons:
+            x, y, z = polygon.center
+            x, y = x, z  # the part's own frame: the game's (x, y, z) is Blender's (x, -z, y)
+            if math.hypot(x, y - TRIAD_CENTRE) < 0.2:
+                polygon.material_index = 0 if len(held) == 3 else 2
+                continue
+            ring = min(range(3), key=lambda i: abs(math.hypot(x - TRIAD_CENTRES[i][0], y - TRIAD_CENTRES[i][1])
+                                                   - TRIAD_RADIUS))
+            polygon.material_index = 0 if ring in held else 1
+        items += [placed('decor_rack', (6.12, 0, face)), placed('decor_rack', (6.85, 0, face)),
+                  placed('decor_cabinet', (7.7, 0, face)), placed('decor_bank', (-3.75, 0, face)),
+                  placed('trim_stud', (5.0, 2.5, face + 0.065), scale=(1.9, 1.9, 1)),
+                  placed('trim_stud', (5.0, 3.75, face + 0.065), scale=(1.9, 1.9, 1))]
+        stage_only(items)
+
+        wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
+        floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
+        dark = plain_material('Preview_Run', (0.05, 0.055, 0.07))
+        gate = plain_material('Preview_Gate', (0.12, 0.13, 0.16))
+        lamp = glow_material('Preview_Lamp', (1.0, 0.95, 0.9), 2.2)
+        stand = [slab(-12, 12, -0.1, 0, -10, 10, floor), slab(-12, 12, 5, 5.1, -10, 10, wall),
+                 slab(-12, -1.2, 0, 5, -7.2, face, wall), slab(1.2, 8.8, 0, 5, -7.2, face, wall),
+                 slab(9.2, 12, 0, 5, -7.2, face, wall), slab(-1.2, 1.2, 3.2, 5, -7.2, face, wall),
+                 slab(-1.2, 1.2, 0, 3.2, -7.08, -6.92, gate), slab(-1.5, -1.2, 0, 3.5, -7.25, -6.75, dark),
+                 slab(1.2, 1.5, 0, 3.5, -7.25, -6.75, dark), slab(-1.5, 1.5, 3.2, 3.5, -7.25, -6.75, dark),
+                 slab(-12, 12, 0, 5, -10, -9.8, wall), slab(-12.2, -11.8, 0, 5, -10, 10, wall),
+                 slab(11.8, 12.2, 0, 5, -10, 10, wall), slab(1.5, 8.8, 2.43, 2.57, face, face + 0.045, dark),
+                 slab(1.5, 5.77, 0, 0.14, face, face + 0.03, dark), slab(4.93, 5.07, 0, 5, face, face + 0.065, dark),
+                 slab(1.5, 8.8, 4.88, 5, face, face + 0.05, dark),
+                 slab(-11.4, 8.3, 4.38, 4.52, -6.72, -6.58, dark), slab(-11.4, 8.3, 4.19, 4.29, -6.69, -6.59, dark)]
+        stand += [slab(x - 1.2, x + 1.2, 4.944, 4.95, z - 0.6, z + 0.6, lamp) for x in (-8, 0, 8) for z in (-4, 0, 4)]
+        stand.append(area_lamp('preview_bounce', (0.95, 0.95, 1.0), 220, (1.5, 2.0, 1.5), 6.0, (0, 0.1, -1)))
+        shoot(out_dir, [(f'triad_{name}_{label}', eye, target) for name, eye, target in (
+            ('entrance', (0, 1.62, 8.5), (2.0, 2.0, -7)), ('close', (2, 1.62, -3), (3.5, 2.2, face)),
+            ('aslant', (-0.6, 1.62, -4.6), (3.6, 2.25, face)))])
+        for obj in (*stand, *items):
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
 def sun(name, energy, colour, toward, angle):
     light = bpy.data.lights.new(name, 'SUN')
     light.energy, light.color, light.angle = energy, colour, math.radians(angle)
@@ -3432,6 +3656,7 @@ def main():
         crane_views(preview, parts)
         vault_views(preview, parts)
         skylight_views(preview, parts)
+        triad_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

@@ -2,7 +2,9 @@ import { WALL_THICKNESS } from '../core/config.js';
 
 /**
  * Where a room's feature hangs on one of its walls (the clock, the control room's window, the Hunter dock). Its config
- * names it as `{ wall, at, y }`: `at` runs along the wall, `y` is the middle's height, both room-local.
+ * names it as `{ wall, at, y }`: `at` runs along the wall, `y` is the middle's height, both room-local. On an inner
+ * wall it gives `face` too, the plane of the face it hangs on (room-local, across the wall); `wall` then only says
+ * which way that face looks, as the outer wall of the name does (a 'north' face looks south).
  */
 
 /** For each wall, the way its face looks into the room, [x, z]. A feature's `at` runs along the other axis. */
@@ -12,10 +14,10 @@ export const WALLS = { west: [1, 0], east: [-1, 0], north: [0, 1], south: [0, -1
  * The point on the wall's face at the feature's middle, room-local, with the turn (`rotY`) that makes the feature's own
  * +z look into the room.
  */
-export function wallPlace({ w, d }, { wall, at, y }) {
+export function wallPlace({ w, d }, { wall, at, y, face }) {
   const [nx, nz] = WALLS[wall];
-  const x = nx ? -nx * (w / 2 - WALL_THICKNESS / 2) : at;
-  const z = nz ? -nz * (d / 2 - WALL_THICKNESS / 2) : at;
+  const x = nx ? face ?? -nx * (w / 2 - WALL_THICKNESS / 2) : at;
+  const z = nz ? face ?? -nz * (d / 2 - WALL_THICKNESS / 2) : at;
   return { x, y, z, rotY: Math.atan2(nx, nz) };
 }
 

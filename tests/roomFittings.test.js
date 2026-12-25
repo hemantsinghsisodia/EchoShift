@@ -460,7 +460,7 @@ describe('fitting parts in the kit', () => {
     const budgets = { decor_bank: 1800, decor_tanks: 1400, decor_display: 900, decor_cabinet: 900, decor_bench_unit: 900 };
     for (const [name, most] of Object.entries(budgets)) expect(triangles(name), name).toBeLessThanOrEqual(most);
     for (const name of Object.keys(RUN_PARTS)) expect(triangles(name), name).toBeLessThanOrEqual(350);
-    expect(fs.statSync('public/models/lab_kit.glb').size).toBeLessThan(1360 * 1024);
+    expect(fs.statSync('public/models/lab_kit.glb').size).toBeLessThan(1424 * 1024);
   });
 
   it('draws each room within 48k triangles and few draw calls, casting shadows from the big pieces alone', () => {

@@ -25,6 +25,7 @@ import { HunterDockView, DOCK_PARTS } from './HunterDockView.js';
 import { CraneView, CRANE_PARTS } from './CraneView.js';
 import { VaultView, VAULT_PARTS } from './VaultView.js';
 import { SkylightView, SKYLIGHT_PARTS } from './SkylightView.js';
+import { TriadView, TRIAD_PARTS } from './TriadView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -337,6 +338,12 @@ export class SceneView {
         skylight.applyTier(this.renderer.tier);
         this.roomGroups[i].add(skylight.group);
         this.views[i].push(skylight);
+      }
+      // And an emblem of rings beside a door that wants three plates.
+      if (room.cfg.decor?.triad && TRIAD_PARTS.every((name) => kit.has(name))) {
+        const triad = new TriadView(this.sim, room, ctx);
+        this.roomGroups[i].add(triad.group);
+        this.views[i].push(triad);
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);

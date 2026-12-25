@@ -5,6 +5,7 @@ import { conduitBoxes, fixedArea, signAt, DOOR_HEIGHT } from './RoomKeepOuts.js'
 import { clockBox } from './ClockView.js';
 import { windowBox } from './ControlWindow.js';
 import { dockBox } from './HunterDock.js';
+import { triadBox } from './TriadView.js';
 import { PLAYER, WALL_THICKNESS, DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -142,6 +143,8 @@ function objectZones(cfg) {
 
 /** The wall clock's box (see ClockView), in a room that has one. */
 const clockZone = (room) => [clockBox(room)].filter(Boolean);
+/** The emblem of rings on an inner wall (see TriadView): on its wall only where it is, like a window. */
+const triadZone = (room) => [triadBox(room)].filter(Boolean);
 /** The control room's window or the Hunter dock: on its wall already, but only where it is, not up to the ceiling. */
 const glazedZone = (room) => [windowBox(room), dockBox(room)].filter(Boolean);
 
@@ -343,7 +346,7 @@ export function planFittings(room, catalog, rng, { density = 1 } = {}) {
   const everyGroup = [...new Set([...names, ...(escape ? [] : theme.main), 'cabinet'])];
   bays.forEach((bay, i) => (bay.usable = everyGroup.some((name) => spot(name, bay, orders[i]) !== null)));
   // Taken only now, like a group that went in first: the bays stay as usable as before, so nothing else in the room moves.
-  taken.push(...glazedZone(room));
+  taken.push(...glazedZone(room), ...triadZone(room));
   const usable = bays.map((_, i) => i).filter((i) => bays[i].usable);
   const target = escape ? Math.min(2, usable.length) : Math.min(MAX_GROUPS, Math.round(usable.length * FILL_SHARE));
 

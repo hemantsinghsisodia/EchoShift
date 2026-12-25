@@ -2,6 +2,7 @@ import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
 import { clockBox } from './ClockView.js';
 import { windowBox } from './ControlWindow.js';
 import { dockBox } from './HunterDock.js';
+import { triadBox } from './TriadView.js';
 import { DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -19,9 +20,9 @@ export function signAt({ cfg, kind, h }) {
 }
 
 /**
- * Doors, the sign, the clock, the window or dock, puzzle objects and pits, as boxes `{ min, max }` in world metres. A
- * pit's is marked `only: 'skirt'`, as the wall above it carries on. A window's or a dock's is `snug`: a rail it cuts
- * butts on its frame.
+ * Doors, the sign, the clock, the window or dock, the emblem of rings, puzzle objects and pits, as boxes `{ min, max }`
+ * in world metres. A pit's is marked `only: 'skirt'`, as the wall above it carries on. A window's or a dock's is `snug`:
+ * a rail it cuts butts on its frame.
  */
 export function fixedKeepOuts(room) {
   const { cfg, origin } = room;
@@ -38,6 +39,10 @@ export function fixedKeepOuts(room) {
   add(sign.x - 1.2, sign.y - 0.3, -hd + 0.2, sign.x + 1.2, sign.y + 0.3, -hd + 0.25);
   const clock = clockBox(room);
   if (clock) add(...clock.min, ...clock.max);
+  // The emblem stands off its wall with the rail running in behind it, so its box cuts no steel (`trim` is no run):
+  // only the trim keeps out of it.
+  const triad = triadBox(room);
+  if (triad) add(...triad.min, ...triad.max, 'trim');
   const glazed = windowBox(room) ?? dockBox(room);
   if (glazed) {
     add(...glazed.min, ...glazed.max);

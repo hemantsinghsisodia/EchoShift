@@ -23,7 +23,12 @@ export default {
   abilities: ['swap', 'freeze'],
   edits: { delete: 1, restart: 1 },
   accent: 'blue',
-  decor: { theme: 'data' },
+  // The three rings on the wall right of the gate (TriadView), one for each plate, in the order left, right, top. The
+  // wall is an inner one, so its face is given: the side the entrance sees.
+  decor: {
+    theme: 'data',
+    triad: { wall: 'north', face: -6.8, at: 3.6, y: 2.25, plates: ['pA', 'pB', 'pC'], door: 'd1' },
+  },
   walls: [
     ...wallZ(9, -7, -4),
     ...wallX(-4, 9, 12, [[10.5, 2.2]]),

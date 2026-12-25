@@ -13,6 +13,7 @@ import { createKitMaterial } from './PropKit.js';
 import { kitFor, kitMesh, merge, mesh, placed } from './ViewParts.js';
 import { LaserView } from './LaserViews.js';
 import { FurnaceView, NodeView } from './EnergyViews.js';
+import { createReactorMaterial, isReactor, REACTOR_PARTS, ReactorView } from './ReactorView.js';
 import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
 
 export { createNodeConeMaterials } from './EnergyViews.js';
@@ -402,22 +403,26 @@ function buildView(obj, ctx) {
   if (obj instanceof Door) return new DoorView(obj, ctx);
   if (obj instanceof MovingPlatform) return new PlatformView(obj, ctx);
   if (obj instanceof Laser) return new LaserView(obj, ctx);
-  if (obj instanceof EnergyNode) return new NodeView(obj, ctx);
+  if (obj instanceof EnergyNode) {
+    const machine = isReactor(obj) && kitFor(ctx, 'node_base', 'node_ring', 'node_orb', ...REACTOR_PARTS);
+    return machine ? new ReactorView(obj, ctx) : new NodeView(obj, ctx);
+  }
   if (obj instanceof EchoFurnace) return new FurnaceView(obj, ctx);
   return null;
 }
 
 /**
- * The view of a puzzle object. With `ctx.kit` it is built from the kit's models, wearing `ctx.kitMaterial`; without,
- * or where the kit lacks a part, from primitives. Solid lit parts cast and receive shadows; unlit glow materials
- * (MeshBasic/shader) never do.
+ * The view of a puzzle object. With `ctx.kit` it is built from the kit's models, wearing `ctx.kitMaterial` (the
+ * reactor's solid parts `ctx.reactorMaterial`); without, or where the kit lacks a part, from primitives. Solid lit parts
+ * cast and receive shadows; unlit glow materials (MeshBasic/shader) never do.
  */
 export function createObjectView(obj, context) {
-  const ctx = context.kit && !context.kitMaterial ? { ...context, kitMaterial: createKitMaterial() } : context;
+  let ctx = context.kit && !context.kitMaterial ? { ...context, kitMaterial: createKitMaterial() } : context;
+  if (ctx.kit && !ctx.reactorMaterial && isReactor(obj)) ctx = { ...ctx, reactorMaterial: createReactorMaterial() };
   const view = buildView(obj, ctx);
   if (!view) return null;
   const { metal, metalDark, block, door } = ctx.mats;
-  const solid = new Set([metal, metalDark, block, door, ctx.kitMaterial]);
+  const solid = new Set([metal, metalDark, block, door, ctx.kitMaterial, ctx.reactorMaterial]);
   view.group.traverse((o) => {
     if (o.isMesh && solid.has(o.material)) {
       o.castShadow = true;

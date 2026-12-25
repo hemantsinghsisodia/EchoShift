@@ -19,6 +19,8 @@ const PUZZLE_NODES = [
   'node_base', 'node_ring', 'node_orb',
   'furnace_base', 'furnace_grate', 'platform_deck',
   'trim_roundel', 'trim_stud', 'trim_bracket',
+  'reactor_ring_outer', 'reactor_ring_outer_state', 'reactor_ring_mid', 'reactor_ring_inner', 'reactor_ring_inner_state',
+  'reactor_crown',
 ];
 
 const PROP_NODES = [

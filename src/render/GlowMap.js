@@ -4,6 +4,7 @@ import { COOLANT_PARS } from './Coolant.js';
 import { energyShared } from './EnergyMaterials.js';
 import { nodeColour } from './EnergyViews.js';
 import { LIGHT_PARS, lightApply } from './LabLight.js';
+import { isReactor, reactorDrive, reactorTime } from './ReactorView.js';
 import { accentColors, dataTexture } from './ViewParts.js';
 
 /**
@@ -30,6 +31,7 @@ const KIND = {
   node: { strength: 0.7, reach: 3 },
   furnace: { strength: 0.8, reach: 2.6 },
   strip: { strength: 0.35, reach: 1.2 },
+  reactor: { strength: 0.85, reach: 7 },
 };
 
 /** How fast a switched light comes up or dies (1/s), and how close it gets before it lands. */
@@ -89,6 +91,17 @@ function nodeLight(node) {
   return { ...KIND.node, tall: 0.5, colour: () => NODE_LIGHT[nodeColour(node)], points };
 }
 
+/** The reactor's column, from over the orb to the crown: dark until it surges. */
+function reactorLight(node) {
+  const { x, y, z } = node.pos;
+  const up = [[0.25, 2, 0], [0, 2.8, 0.25], [-0.25, 3.6, 0], [0, 4.4, -0.25], [0, 5, 0]];
+  const points = up.map(([dx, h, dz]) => [x + dx, y + h, z + dz]);
+  const drive = {};
+  const shown = new THREE.Color();
+  const colour = () => shown.copy(GREEN).multiplyScalar(reactorDrive(reactorTime(node), drive).surge);
+  return { ...KIND.reactor, tall: 1, colour, points };
+}
+
 function furnaceLight(furnace) {
   const { x, y, z } = furnace.pos;
   const [w, d] = furnace.size;
@@ -120,6 +133,7 @@ export function glowSources(rooms) {
     const [, strip] = accentColors(room.cfg.accent);
     return [
       ...room.objects.filter((o) => LIGHT_OF[o.type]).map((obj) => ({ room: index, obj, ...LIGHT_OF[obj.type](obj) })),
+      ...room.objects.filter((o) => isReactor(o)).map((obj) => ({ room: index, obj, ...reactorLight(obj) })),
       ...room.geometry.blocks.map((box) => ({ room: index, ...stripLight(box, strip) })),
     ];
   });
@@ -185,6 +199,8 @@ export function createGlowUniforms() {
     uGlowXform: { value: new THREE.Vector4(0, 0, 1, 1) },
     /** Added light, tint, and the lab's power (EndingFX). */
     uGlowLook: { value: new THREE.Vector3(GLOW_ADD, GLOW_TINT, 1) },
+    /** 0..1: how far tall light climbs past the doors, up to the ceiling. The reactor's surge (EndingFX). */
+    uGlowRise: { value: 0 },
     /** The energy materials' own clock, for the coolant's ripples. */
     uGlowTime: energyShared.uTime,
   };
@@ -352,11 +368,12 @@ export class GlowMap {
 export const GLOW_PARS = /* glsl */ `uniform sampler2D uGlowMap;
 uniform vec4 uGlowXform;
 uniform vec3 uGlowLook;
+uniform float uGlowRise;
 uniform float uGlowTime;
 ${COOLANT_PARS}
 vec3 labGlow(vec3 p, vec3 n, bool mapped) {
   vec4 g = texture2D(uGlowMap, (p.xz + (abs(n.y) < 0.5 ? n.xz * 0.3 : vec2(0.0)) - uGlowXform.xy) * uGlowXform.zw);
-  float fade = mapped && n.y > 0.5 ? 1.0 : mix(exp(-1.4 * p.y), 1.0 - smoothstep(2.4, 4.2, p.y), g.a);
+  float fade = mapped && n.y > 0.5 ? 1.0 : mix(exp(-1.4 * p.y), 1.0 - smoothstep(2.4 + 1.2 * uGlowRise, 4.2 + 3.3 * uGlowRise, p.y), g.a);
   vec3 light = g.rgb * g.rgb * fade;
   // No early return here: the Windows shader compiler warns about one that hands back another function's result.
   if (p.y < -0.05) light = coolLight(p, n, uGlowTime);
@@ -393,7 +410,7 @@ const WORLD = `#include <worldpos_vertex>
         vGlowNorm = normalize(mat3(modelMatrix) * glowNorm);`;
 
 /** The uniforms of the glow and of the baked light (see createLabUniforms). */
-const LIT_UNIFORMS = ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uGlowTime', 'uLightMap', 'uLightXform', 'uLightLook', 'uLightOn', 'uLightPaint', 'uLightPaint2', 'uLabRoom', 'uLabRoomH'];
+const LIT_UNIFORMS = ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uGlowRise', 'uGlowTime', 'uLightMap', 'uLightXform', 'uLightLook', 'uLightOn', 'uLightPaint', 'uLightPaint2', 'uLabRoom', 'uLabRoomH'];
 
 /**
  * Gives a lit material that is not a panel (kit parts, metals, doors, the Hunter) the glow and the baked light, with its

@@ -499,13 +499,18 @@ describe('swapping in the kit during play', () => {
     expect(stateShown(door.view)).toBe(ctx.mats.green);
     expect(door.view.left.position.x).toBeLessThan(-door.width * 0.6);
     expect(node.view.core.material.uniforms.uColor.value.getHex()).toBe(COLORS.green);
-    // The kit's reflections follow the lab's power.
-    expect(bound).toHaveLength(1);
+    // The kit's reflections and the reactor's follow the lab's power.
+    expect(bound).toHaveLength(2);
+    const reactor = run.rooms[7].byId.reactor.view;
+    expect(reactor.material).toBe(bound[1]);
+    expect(reactor.rings[0].ring.castShadow).toBe(true);
     // Its parts take the coloured light around them.
-    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
-    bound[0].onBeforeCompile(shader, null);
-    expect(shader.uniforms.uGlowMap).toBe(ctx.mats.lab.uGlowMap);
-    expect(shader.fragmentShader).toContain('labGlow(');
+    for (const material of bound) {
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+      material.onBeforeCompile(shader, null);
+      expect(shader.uniforms.uGlowMap).toBe(ctx.mats.lab.uGlowMap);
+      expect(shader.fragmentShader).toContain('labGlow(');
+    }
     // The node's light shaft that lights the dust is the new view's.
     expect(view.dustCones).toContain(node.view.coneGreen);
     // A second file, or none, changes nothing.

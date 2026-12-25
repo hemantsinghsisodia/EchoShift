@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
+import { isReactor } from './ReactorView.js';
 
 /**
  * Where a room's god rays come from, or null for rooms with none. The escape chamber shines from
@@ -10,10 +11,8 @@ export function pickGodRaySource(room) {
   if (room.kind === 'escape') {
     return { shape: 'disc', x: room.origin.x, y: room.h - 0.12, z: room.origin.z, radius: 1.0, color: COLORS.white, strength: 0.28 };
   }
-  if (room.cfg.decor?.theme === 'reactor') {
-    const core = room.objects.find((o) => o.type === 'node' && o.objective);
-    if (core) return { shape: 'sphere', x: core.pos.x, y: core.pos.y + 1.5, z: core.pos.z, radius: 0.36, color: COLORS.amber, strength: 0.7 };
-  }
+  const core = room.objects.find((o) => isReactor(o, room));
+  if (core) return { shape: 'sphere', x: core.pos.x, y: core.pos.y + 1.5, z: core.pos.z, radius: 0.36, color: COLORS.amber, strength: 0.7 };
   return null;
 }
 

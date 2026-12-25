@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { FOG_COLOR } from './Renderer.js';
 import { energyShared } from './EnergyMaterials.js';
+import { FADE, reactorDrive } from './ReactorView.js';
 
-const FADE = 1.5;
 const DARK = 1.0;
 /** Seconds for full power to come back in the escape chamber. Short: a sprinting player hits the exit (and its white fade) ~0.4 s after entering. */
 const RELIEF = 0.6;
@@ -25,6 +25,8 @@ export class EndingFX {
     this.t = 0;
     /** 0..1: how far full power has come back around a player who reached the escape chamber. */
     this.relief = 0;
+    /** Scratch for reactorDrive. */
+    this.drive = {};
     this.fogBase = new THREE.Color(FOG_COLOR);
     this.fogRed = new THREE.Color(0x1c0306);
     this.neonRed = new THREE.Color(1.6, 0.08, 0.12);
@@ -46,7 +48,8 @@ export class EndingFX {
     this.apply(1, 0, 0);
   }
 
-  apply(power, emergency, time) {
+  /** surge: the reactor's (see reactorDrive), which holds its glow up while the lab's power fails. */
+  apply(power, emergency, time, surge = 0) {
     this.lightRig.power = power;
     this.lightRig.emergency = emergency;
     for (const key of ['blue', 'blueDim', 'green', 'amber', 'purple', 'cyan', 'wireOn', 'wireOff']) {
@@ -76,7 +79,8 @@ export class EndingFX {
     if (this.mats.lab) {
       this.mats.lab.uLampGain.value = power * (1 - emergency);
       // The coloured glow keeps a trace in the blackout, like the strips and energy cores that throw it.
-      this.mats.lab.uGlowLook.value.z = Math.max(0.3, power);
+      this.mats.lab.uGlowLook.value.z = Math.max(0.3, power, surge);
+      this.mats.lab.uGlowRise.value = surge;
     }
     // In a bright lab the reflections and the fog would light the blackout on their own: both follow the power.
     this.labEnv?.setPower(Math.max(0.02, power) * (1 - 0.6 * emergency));
@@ -109,6 +113,7 @@ export class EndingFX {
     }
     if (inChamber) this.relief = Math.min(1, this.relief + dt / RELIEF);
     const back = THREE.MathUtils.smoothstep(this.relief, 0, 1);
-    this.apply(THREE.MathUtils.lerp(power, 1, back), emergency * (1 - back), time);
+    const surge = reactorDrive(t, this.drive).surge * (1 - this.relief);
+    this.apply(THREE.MathUtils.lerp(power, 1, back), emergency * (1 - back), time, surge);
   }
 }

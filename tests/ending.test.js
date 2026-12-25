@@ -78,6 +78,36 @@ describe('ending visuals', () => {
     expect(fx.relief).toBe(0);
   });
 
+  it('keeps the coloured glow up with the reactor’s surge as the power fails, and drops it in the dark', () => {
+    const { fx, mats } = build();
+    mats.lab = { uLampGain: { value: 1 }, uGlowLook: { value: new THREE.Vector3(0.9, 0.6, 1) }, uGlowRise: { value: 0 } };
+    const level = mats.lab.uGlowLook.value;
+    fx.apply(0.1, 0, 0, 0.8);
+    expect(level.z).toBeCloseTo(0.8);
+    fx.apply(0.1, 0, 0);
+    expect(level.z).toBeCloseTo(0.3);
+    fx.start();
+    fx.update(1 / 60, 0, 1.45);
+    expect(level.z).toBeGreaterThan(0.95);
+    // It climbs the walls as well, for as long as it lasts.
+    expect(mats.lab.uGlowRise.value).toBeGreaterThan(0.95);
+    fx.update(1 / 60, 0, 1.7);
+    expect(level.z).toBeCloseTo(0.3);
+    expect(mats.lab.uGlowRise.value).toBe(0);
+    fx.reset();
+    expect(level.z).toBe(1);
+  });
+
+  it('takes the surge away again around a player in the chamber', () => {
+    const { fx, mats } = build();
+    mats.lab = { uLampGain: { value: 1 }, uGlowLook: { value: new THREE.Vector3(0.9, 0.6, 1) }, uGlowRise: { value: 0 } };
+    fx.start();
+    fx.relief = 0.5;
+    fx.update(0, 0, 1.45, true);
+    // Half way back: the returning power leads, and only half the surge is left under it.
+    expect(mats.lab.uGlowLook.value.z).toBeLessThan(0.6);
+  });
+
   it('leaves the amber door strips faintly lit in the blackout, to guide the player', () => {
     const { fx, mats } = build();
     fx.start();

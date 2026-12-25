@@ -18,6 +18,7 @@ import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
 import { buildTrim } from './RoomTrim.js';
 import { createKitMaterial, createPropKit } from './PropKit.js';
+import { createReactorMaterial } from './ReactorView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -273,10 +274,12 @@ export class SceneView {
     this.kit = kit;
     const kitMaterial = createKitMaterial();
     this.kitMaterial = kitMaterial;
-    // Arrives after boot: binding now still gives it the lab's reflections, which dim with the power.
-    this.renderer.labEnv.bind([kitMaterial]);
-    const ctx = { ...this.viewCtx, kit, kitMaterial };
+    const reactorMaterial = createReactorMaterial();
+    // They arrive after boot: binding now still gives them the lab's reflections, which dim with the power.
+    this.renderer.labEnv.bind([kitMaterial, reactorMaterial]);
+    const ctx = { ...this.viewCtx, kit, kitMaterial, reactorMaterial };
     applyGlow(kitMaterial, ctx.mats.lab);
+    applyGlow(reactorMaterial, ctx.mats.lab);
     this.sim.rooms.forEach((room, i) => {
       for (const obj of room.objects) {
         const old = obj.view;

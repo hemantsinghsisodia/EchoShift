@@ -922,6 +922,136 @@ def node_orb(g):
     lathe(g, 'steel', profile, 22, smooth=80)
 
 
+# ---- reactor ------------------------------------------------------------------------------------------------------
+# The machine over room 8's node (ReactorView). The rings are modelled in the XY plane round the origin, like node_ring,
+# and the game lays them flat. Each keeps inside its own shell of distances from the origin (outer 1.80..2.16, middle
+# 1.28..1.66, inner 0.80..1.16), so they can never touch at any angle. A light strip takes the same steps round as its
+# band, or the band's flats would show through it.
+
+OUTER = (1.86, 2.02, 0.12)  # inner radius, outer radius and half depth of a ring's band
+OUTER_STEPS = 16  # to a quarter
+MID = (1.435, 1.56, 0.07)
+INNER = (0.92, 1.02, 0.06)
+INNER_STEPS = 44
+
+
+def chamfered(r0, r1, h, c):
+    """A band's (r, z) cross-section with its corners cut by c."""
+    return [(r0, -h + c), (r0 + c, -h), (r1 - c, -h), (r1, -h + c), (r1, h - c), (r1 - c, h), (r0 + c, h), (r0, h - c)]
+
+
+def face_arc(g, mat, p, q, normal, a0, a1, steps):
+    """The strip from p to q of an (r, z) outline, swept round as `arc` does. `normal` is (radial, z)."""
+    for i in range(steps):
+        corners = []
+        for (r, z), k in ((p, i), (p, i + 1), (q, i + 1), (q, i)):
+            a = math.radians(a0 + (a1 - a0) * k / steps)
+            out = (math.cos(a) * normal[0], math.sin(a) * normal[0], normal[1])
+            corners.append(g.v((r * math.cos(a), r * math.sin(a), z), out))
+        g.quad(*corners, mat)
+
+
+def about_z(degrees):
+    """The frame `degrees` round a ring: x outward, y along the ring, z along its axis."""
+    return Matrix.Rotation(math.radians(degrees), 4, 'Z')
+
+
+@part('reactor_ring_outer')
+def reactor_ring_outer(g):
+    r0, r1, h = OUTER
+    for k in range(4):
+        a = 45 + 90 * k
+        arc(g, 'metal', chamfered(r0, r1, h, 0.022), a, a + 90, OUTER_STEPS, caps=False)
+        # A knuckle hides each joint.
+        with g.frame(about_z(a)):
+            box(g, 'steel', 1.825, 2.09, -0.14, 0.14, -0.155, 0.155, bevel=0.028)
+            for y in (-0.072, 0.072):
+                for s, axis in ((1, 'z'), (-1, '-z')):
+                    bolt(g, (1.958, y, s * 0.155), axis, r=0.036, h=0.017)
+            for z in (-0.075, 0.075):
+                bolt(g, (2.09, 0, z), 'x', r=0.036, h=0.017)
+
+
+@part('reactor_ring_outer_state')
+def reactor_ring_outer_state(g):
+    r0, _, h = OUTER
+    step = 90 / OUTER_STEPS
+    for k in range(4):
+        a = 45 + 90 * k
+        span = (a + step, a + 90 - step, OUTER_STEPS - 2)
+        face_arc(g, 'state', (r0 - 0.002, -0.036), (r0 - 0.002, 0.036), (-1, 0), *span)
+        for s in (-1, 1):
+            face_arc(g, 'state', (1.925, s * (h + 0.002)), (1.957, s * (h + 0.002)), (0, s), *span)
+
+
+@part('reactor_ring_mid')
+def reactor_ring_mid(g):
+    r0, r1, h = MID
+    a0, a1, steps = 98, 442, 54  # split at the top
+    c = 0.018
+    # Its inner corners stay sharp: the measuring band covers most of that face.
+    arc(g, 'brass', [(r0, -h), (r1 - c, -h), (r1, -h + c), (r1, h - c), (r1 - c, h), (r0, h)], a0, a1, steps)
+    inner, z = 1.365, 0.045
+    face_arc(g, 'metal', (inner, -z), (r0, -z), (0, -1), a0, a1, steps)
+    face_arc(g, 'metal', (inner, -z), (inner, z), (-1, 0), a0, a1, steps)
+    face_arc(g, 'metal', (inner, z), (r0, z), (0, 1), a0, a1, steps)
+    for k in range(18):
+        a = math.radians(a0 + (a1 - a0) * (k + 0.5) / 18)
+        out = Vector((math.cos(a), math.sin(a), 0))
+        for s in (1, -1):
+            decal(g, 'brass', out * 1.4 + Vector((0, 0, s * (z + 0.0015))), (0, 0, s), out, 0.018, 0.045)
+    # End caps either side of the split.
+    for a in (a0, a1):
+        with g.frame(about_z(a)):
+            box(g, 'metal', 1.345, 1.575, -0.03, 0.03, -0.082, 0.082, bevel=0.014)
+            for s, axis in ((1, 'z'), (-1, '-z')):
+                bolt(g, (1.5, 0, s * 0.082), axis, r=0.022, h=0.012)
+    # Side hinges, as on the node: a charcoal knuckle and a brass barrel.
+    for axis in ('x', '-x'):
+        lathe(g, 'metal', [(0, 1.29), (0.032, 1.29), (0.032, 1.36), (0.096, 1.36), (0.096, 1.45), (0, 1.45)], 10,
+              axis=axis, smooth=30)
+        lathe(g, 'brass', [(0, 1.545), (0.092, 1.545), (0.092, 1.612), (0.066, 1.636), (0, 1.636)], 10, axis=axis)
+
+
+@part('reactor_ring_inner')
+def reactor_ring_inner(g):
+    r0, r1, h = INNER
+    arc(g, 'steel', chamfered(r0, r1, h, 0.016), 0, 360, INNER_STEPS, caps=False)
+    # Six magnet coils, each a charcoal block bound twice in brass.
+    for k in range(6):
+        with g.frame(about_z(30 + 60 * k)):
+            box(g, 'metal', 0.875, 1.07, -0.095, 0.095, -0.088, 0.088, bevel=0.016)
+            for y in (-0.048, 0.048):
+                box(g, 'brass', 0.869, 1.076, y - 0.015, y + 0.015, -0.094, 0.094, bevel=0, skip={'-y', '+y'})
+            for s, axis in ((1, 'z'), (-1, '-z')):
+                stud(g, (0.973, 0, s * 0.088), axis, r=0.022, h=0.012)
+
+
+@part('reactor_ring_inner_state')
+def reactor_ring_inner_state(g):
+    r = INNER[0] - 0.002
+    face_arc(g, 'state', (r, -0.022), (r, 0.022), (-1, 0), 0, 360, INNER_STEPS)
+
+
+@part('reactor_crown', ground='ceiling')
+def reactor_crown(g):
+    # Hangs from y = 0: the outlines are (radius, depth under the ceiling).
+    lathe(g, 'metal', [(0.74, 0), (0.74, 0.07), (0.7, 0.11), (0.52, 0.11), (0.52, 0.17), (0.49, 0.2), (0.32, 0.2)], 24,
+          axis='-y')
+    lathe(g, 'steel', [(0.34, 0.19), (0.34, 0.3), (0.31, 0.33), (0.25, 0.33)], 20, axis='-y')
+    lathe(g, 'brass', [(0.36, 0.32), (0.36, 0.37), (0.33, 0.4), (0.24, 0.4)], 20, axis='-y')
+    # The nozzle the column of light comes out of, with a hollow tip.
+    lathe(g, 'metal', [(0.24, 0.39), (0.23, 0.5), (0.17, 0.69), (0.15, 0.75), (0.105, 0.75), (0, 0.69)], 18, axis='-y',
+          smooth=40)
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        out = Vector((math.cos(a), 0, math.sin(a)))
+        tube(g, 'steel', [out * 0.62 + Vector((0, -0.1, 0)), out * 0.2 + Vector((0, -0.6, 0))], 0.028, 6)
+    for k in range(8):
+        a = math.pi / 8 + k * math.pi / 4
+        hexhead(g, (0.62 * math.cos(a), -0.11, 0.62 * math.sin(a)), '-y', r=0.034, h=0.018)
+
+
 # ---- furnace and platform -----------------------------------------------------------------------------------------
 
 
@@ -1853,6 +1983,12 @@ def check_budgets(tris):
         ('console with lever', switch, 1000),
         ('console with button and ten segments', button, 1000),
         ('node', tris['node_base'] + tris['node_ring'] + tris['node_orb'], 2200),
+        ('reactor_ring_outer', tris['reactor_ring_outer'], 1800),
+        ('reactor_ring_outer_state', tris['reactor_ring_outer_state'], 500),
+        ('reactor_ring_mid', tris['reactor_ring_mid'], 1500),
+        ('reactor_ring_inner', tris['reactor_ring_inner'], 1200),
+        ('reactor_ring_inner_state', tris['reactor_ring_inner_state'], 200),
+        ('reactor_crown', tris['reactor_crown'], 900),
         ('plate', tris['plate_base'] + tris['plate_disc_state'] + tris['plate_line_state'], 700),
         ('laser_post_low with lens', tris['laser_post_low'] + tris['laser_lens_state'], 400),
         ('laser_post_tall', tris['laser_post_tall'], 400),
@@ -1870,7 +2006,7 @@ def check_budgets(tris):
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel')
+               'decor_bench_unit', 'trim_roundel', 'reactor_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -1953,8 +2089,15 @@ def assemblies():
     plate = [('plate_base', {}), ('plate_disc_state', {}), ('plate_line_state', {})]
     furnace = [('furnace_base', {}), ('furnace_grate', {})]
     deck = [('platform_deck', {'offset': (0, 0.4, 0)})]
+    # The reactor as it hangs in a 6 m room, each ring tilted and swung a different way (ReactorView).
+    reactor = [('reactor_crown', {'offset': (0, 6, 0)})]
+    for names, tilt, swing in ((('reactor_ring_outer', 'reactor_ring_outer_state'), 12, 0),
+                               (('reactor_ring_mid',), 21, 130),
+                               (('reactor_ring_inner', 'reactor_ring_inner_state'), 33, 250)):
+        stand = {'offset': (0, 4.45, 0), 'spin': math.radians(swing), 'lean': math.radians(tilt - 90)}
+        reactor += [(name, stand) for name in names]
     objects = [(door, -28, 14), (plate, 18, 32), (switch, 30, 30), (low, -30, 22), (node, 0, 14), (button, 30, 30),
-               (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30)]
+               (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30), (reactor, 30, 6)]
 
     def single(name, az=30, el=20, extra=None, **kw):
         return ([(name, kw)] + (extra or []), az, el)

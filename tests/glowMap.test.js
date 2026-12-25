@@ -364,6 +364,63 @@ describe('glow map over time', () => {
   });
 });
 
+describe('reactor glow', () => {
+  const stage = () => {
+    const sim = new Simulation();
+    const room = sim.rooms[7];
+    const node = room.byId.reactor;
+    /** Started `seconds` ago. */
+    const after = (seconds) => Object.assign(node, { activated: true, activatedTick: room.clock - Math.round(seconds * 60) });
+    return { sim, room, node, after };
+  };
+
+  it('is a second, tall source up the column, black until the surge and green in it', () => {
+    const { sim, node, after } = stage();
+    const own = glowSources(sim.rooms).filter((s) => s.obj === node);
+    expect(own).toHaveLength(2);
+    const [orb, column] = own;
+    expect(orb.reach).toBe(3);
+    expect(column).toMatchObject({ strength: 0.85, reach: 7, tall: 1 });
+    expect(column.points.length).toBeLessThanOrEqual(8);
+    const heights = column.points.map((p) => p[1] - node.pos.y);
+    expect(Math.min(...heights)).toBeGreaterThan(1.7);
+    expect(Math.max(...heights)).toBeLessThan(5.3);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(2);
+    for (const [x, , z] of column.points) expect(Math.hypot(x - node.pos.x, z - node.pos.z)).toBeLessThan(0.3);
+    expect(column.colour().getHex()).toBe(0);
+    after(1.45);
+    expect(column.colour().getHex()).toBe(COLORS.green);
+    after(3);
+    expect(column.colour().getHex()).toBe(0);
+  });
+
+  it('lights the room green around the reactor in the surge, and is gone soon after the collapse', () => {
+    const { sim, room, node, after } = stage();
+    const map = bakedMap(sim, 7);
+    // Out of reach of the orb's own light.
+    const beside = () => map.sample(node.pos.x + 4, node.pos.z).g;
+    expect(beside()).toBeLessThan(0.01);
+    after(1.45);
+    frames(map, 7, 30);
+    expect(beside()).toBeGreaterThan(0.1);
+    after(1.6);
+    frames(map, 7, 21);
+    expect(beside()).toBeLessThan(0.01);
+    frames(map, 7, 10);
+    expect(map.data).toEqual(bakedMap(sim, 7).data);
+  });
+
+  it('leaves the other lights byte for byte as they were', () => {
+    const lit = stage();
+    const plain = stage();
+    plain.room.cfg = { ...plain.room.cfg, decor: { theme: 'lab' } };
+    expect(glowSources(plain.sim.rooms)).toHaveLength(glowSources(lit.sim.rooms).length - 1);
+    expect(bakedMap(lit.sim, 7).data).toEqual(bakedMap(plain.sim, 7).data);
+    for (const each of [lit, plain]) each.after(3);
+    expect(bakedMap(lit.sim, 7).data).toEqual(bakedMap(plain.sim, 7).data);
+  });
+});
+
 const compile = (material) => {
   const shader = {
     uniforms: {},
@@ -391,7 +448,7 @@ describe('glow shader', () => {
         if (maps) mats[key].userData.surfaceMaps = MAPS;
         const { fragmentShader, uniforms } = compile(mats[key]);
         expect(fragmentShader, key).toContain('uniform sampler2D uGlowMap;');
-        for (const name of ['uGlowMap', 'uGlowXform', 'uGlowLook']) expect(uniforms[name], name).toBe(mats.lab[name]);
+        for (const name of ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uGlowRise']) expect(uniforms[name], name).toBe(mats.lab[name]);
         const hook = fragmentShader.indexOf('labGlow(vWPos, normalize(vWNorm), vLabStatic > 0.5)');
         expect(hook, key).toBeGreaterThan(0);
         expect(hook).toBeLessThan(fragmentShader.indexOf('#include <opaque_fragment>'));

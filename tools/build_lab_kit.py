@@ -2789,6 +2789,136 @@ def triad_strip_state(g):
         g.tri(g.v(a, normal), g.v(b, normal), g.v(apex, normal), 'state')
 
 
+# ---- fan --------------------------------------------------------------------------------------------------------------
+# Room 5's ventilation fan, high in its north wall. All in the fan's own space (see WallFan.js): 0 in the middle of the
+# orifice on the wall's face, +z into the room. The game turns `fan_rotor` about z and draws the duct behind itself.
+
+FAN_R = 1.12
+FAN_HALF, FAN_CHAMFER = 1.35, 0.28
+FAN_BLADES = 5
+# A blade's stations out from the hub: radius, chord, pitch off the rotor's plane and sweep (both degrees). WallFanView
+# takes a blade to stand at the middle station's sweep.
+FAN_BLADE = ((0.22, 0.26, 40, 0), (0.45, 0.5, 33, 4), (0.68, 0.65, 27, 9), (0.91, 0.66, 23, 15), (1.07, 0.42, 21, 20))
+FAN_HUB_Z = -0.1
+FAN_EDGE = 0.07                     # the lighter strip along each blade's leading edge
+FAN_CAMBER = 0.03
+FAN_WIRES = (0.43, 0.73, 1.02)      # the guard's rings
+FAN_ROUND = 28
+
+
+@part('fan_housing', ground='wall')
+def fan_housing(g):
+    outline = octagon(FAN_HALF, FAN_HALF, FAN_CHAMFER)
+    face = octagon(FAN_HALF - 0.025, FAN_HALF - 0.025, FAN_CHAMFER - 0.015)
+    # The square's sides, and the chamfer round its face.
+    for i in range(8):
+        j = (i + 1) % 8
+        a, b, c, d = outline[i], outline[j], face[i], face[j]
+        out = Vector((b[1] - a[1], a[0] - b[0], 0)).normalized()
+        quad(g, 'metal', (*a, 0), (*b, 0), (*b, 0.145), (*a, 0.145), out)
+        quad(g, 'metal', (*a, 0.145), (*b, 0.145), (*d, 0.17), (*c, 0.17), (out + Vector((0, 0, 1))).normalized())
+
+    # The face, from that edge in to the bell mouth: fanned from the mouth's own points, so that no crack opens there.
+    lip = 1.2
+    angles = [2 * math.pi * i / FAN_ROUND for i in range(FAN_ROUND)]
+
+    def inner(a):
+        return (lip * math.cos(a), lip * math.sin(a), 0.17)
+
+    def outer(a):
+        ray = Vector((math.cos(a), math.sin(a)))
+        for i in range(8):
+            p, q = Vector(face[i]), Vector(face[(i + 1) % 8])
+            edge = q - p
+            cross = ray.x * edge.y - ray.y * edge.x
+            if abs(cross) < 1e-9:
+                continue
+            far = (p.x * edge.y - p.y * edge.x) / cross
+            along = (p.x * ray.y - p.y * ray.x) / cross
+            if far > 0 and -1e-9 <= along <= 1 + 1e-9:
+                return (*(ray * far), 0.17)
+
+    front = (0, 0, 1)
+
+    def tri(a, b, c):
+        g.tri(g.v(a, front), g.v(b, front), g.v(c, front), 'metal')
+
+    for i, a in enumerate(angles):
+        b = angles[(i + 1) % FAN_ROUND]
+        corners = [p for p in face if 1e-9 < (math.atan2(p[1], p[0]) - a) % (2 * math.pi) < (b - a) % (2 * math.pi)]
+        if corners:
+            corner = (*corners[0], 0.17)
+            tri(inner(a), outer(a), corner)
+            tri(inner(a), corner, inner(b))
+            tri(inner(b), corner, outer(b))
+        else:
+            quad(g, 'metal', inner(a), outer(a), outer(b), inner(b), front)
+
+    # The orifice's steel bell mouth, rounding in to the duct.
+    lathe(g, 'steel', [(lip, 0.17), (1.162, 0.192), (FAN_R, 0.15), (FAN_R, -0.02)], FAN_ROUND, axis='z', smooth=65)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            hexhead(g, (sx * 1.14, sy * 1.14, 0.17), 'z', r=0.05, h=0.022)
+
+    # Behind the blades: three thin steel struts to the duct's side and the motor they hold.
+    for k in range(3):
+        with g.frame(Matrix.Rotation(math.pi / 2 + k * 2 * math.pi / 3, 4, 'Z')):
+            for y0, y1, z0, z1, normal in ((-0.016, 0.016, -0.3, -0.3, (0, 0, 1)), (0.016, 0.016, -0.34, -0.3, (0, 1, 0)),
+                                           (-0.016, -0.016, -0.34, -0.3, (0, -1, 0))):
+                quad(g, 'steel', (0.16, y0, z0), (FAN_R + 0.01, y0, z0), (FAN_R + 0.01, y1, z1), (0.16, y1, z1), normal)
+    lathe(g, 'metal', [(0.17, -0.5), (0.17, -0.24)], 16, axis='z')
+
+
+@part('fan_guard')
+def fan_guard(g):
+    # Few wires, and none so thin that it shimmers from the far end of the room.
+    half, low, high = 0.012, 0.177, 0.194
+    for r in FAN_WIRES:
+        lathe(g, 'steel', [(r + half, low), (r, high), (r - half, low)], 24, axis='z', smooth=10)
+    for k in range(4):
+        with g.frame(Matrix.Rotation(math.pi / 4 + k * math.pi / 2, 4, 'Z')):
+            for side in (-half, half):
+                normal = Vector((0, math.copysign(0.016, side), half)).normalized()
+                quad(g, 'steel', (0.08, side, 0.174), (1.17, side, 0.174), (1.17, 0, 0.19), (0.08, 0, 0.19), normal)
+    lathe(g, 'steel', [(0.1, 0.176), (0, 0.197)], 12, axis='z', smooth=80)
+
+
+@part('fan_rotor')
+def fan_rotor(g):
+    def point(blade, station, share):
+        r, chord, pitch, sweep = station
+        pitch = math.radians(pitch)
+        s = share[0] * chord + share[1]
+        angle = blade * 2 * math.pi / FAN_BLADES + math.radians(sweep) + s * math.cos(pitch) / r
+        bow = FAN_CAMBER * (1 - (2 * s / chord) ** 2)
+        return Vector((r * math.cos(angle), r * math.sin(angle), FAN_HUB_Z + s * math.sin(pitch) + bow))
+
+    # Across a blade: its trailing edge, its middle, and the strip at its leading edge (the side it turns toward).
+    across = ((-0.5, 0), (0, 0), (0.5, -FAN_EDGE), (0.5, 0))
+    for blade in range(FAN_BLADES):
+        rows = [[point(blade, station, share) for share in across] for station in FAN_BLADE]
+        normals = []
+        for i, row in enumerate(rows):
+            line = []
+            for j in range(len(row)):
+                out = rows[min(i + 1, len(rows) - 1)][j] - rows[max(i - 1, 0)][j]
+                over = row[min(j + 1, len(row) - 1)] - row[max(j - 1, 0)]
+                n = out.cross(over).normalized()
+                line.append(n if n.z > 0 else -n)
+            normals.append(line)
+        # Both faces: the back is seen past the blade's edge from under the fan.
+        for side in (1, -1):
+            ids = [[g.v(p, n * side) for p, n in zip(row, line)] for row, line in zip(rows, normals)]
+            for i in range(len(rows) - 1):
+                for j in range(len(across) - 1):
+                    g.quad(ids[i][j], ids[i][j + 1], ids[i + 1][j + 1], ids[i + 1][j], 'steel' if j == 2 else 'metal')
+
+    # The hub, with a pale enamel cap and its brass nut.
+    lathe(g, 'steel', [(0.24, -0.2), (0.24, -0.015), (0.215, 0.005)], 20, axis='z')
+    lathe(g, 'paint', [(0.215, 0.005), (0.195, 0.05), (0.13, 0.085), (0, 0.097)], 20, axis='z', smooth=60)
+    hexhead(g, (0, 0, 0.096), 'z', r=0.04, h=0.016)
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2963,11 +3093,15 @@ def check_budgets(tris):
         ('triad_plate', tris['triad_plate'], 320),
         ('triad_rings', tris['triad_rings'], 800),
         ('triad_strip_state', tris['triad_strip_state'], 200),
+        ('fan_housing', tris['fan_housing'], 500),
+        ('fan_guard', tris['fan_guard'], 340),
+        ('fan_rotor', tris['fan_rotor'], 460),
+        ('the fan, its three together', tris['fan_housing'] + tris['fan_guard'] + tris['fan_rotor'], 1200),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
                'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_',
-               'vault_', 'skylight_', 'triad_')
+               'vault_', 'skylight_', 'triad_', 'fan_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -3532,6 +3666,88 @@ def triad_views(out_dir, parts):
             bpy.data.objects.remove(obj, do_unlink=True)
 
 
+# The fan from room 5's shuttle, from its south deck and from the island under it, and close. The wall it is in stands
+# at z = 0 here, 11.8 m north of the room's middle.
+FAN_EYES = (('fan_shuttle', (0, 1.6, 10.8), (0, 3.7, 0)), ('fan_deck', (-2, 1.6, 21.8), (0, 3.8, 0)),
+            ('fan_under', (0.8, 1.6, 3.8), (0, 4.0, 0)), ('fan_close', (1.9, 3.9, 3.1), (0, 4.7, 0)))
+
+
+def fan_views(out_dir, parts):
+    """
+    The fan in a stand-in for room 5: its north wall with the hole, the duct and the lamp the game draws behind it, the
+    floors either side of the pit, the steel and the pipes round it and the ceiling's lamps. The light on the floor and
+    the shaft are the game's own shaders' and are not here.
+    """
+    scene = bpy.context.scene
+    items = []
+    for name, turn in (('fan_housing', 0), ('fan_guard', 0), ('fan_rotor', 25)):
+        copy = parts[name].copy()
+        scene.collection.objects.link(copy)
+        copy.matrix_world = game_matrix(offset=(0, 4.75, 0), turn=math.radians(turn))
+        copy.hide_render = False
+        items.append(copy)
+    plate = parts['plate_base'].copy()
+    scene.collection.objects.link(plate)
+    plate.matrix_world = game_matrix(offset=(0, 0, 2.8))
+    plate.hide_render = False
+    items.append(plate)
+    stage_only(items)
+
+    wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
+    floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
+    pit = plain_material('Preview_Pit', (0.02, 0.03, 0.05))
+    steel = plain_material('Preview_Steel', (0.3, 0.31, 0.33))
+    lamp = glow_material('Preview_Lamp', (1.0, 0.95, 0.9), 2.6)
+    hole = 1.18
+    low, high = 4.75 - hole, 4.75 + hole
+    stand = [slab(-10, -7.2, 0, 7, -0.4, 0, wall), slab(-4.8, -hole, 0, 7, -0.4, 0, wall), slab(hole, 10, 0, 7, -0.4, 0, wall),
+             slab(-hole, hole, 0, low, -0.4, 0, wall), slab(-hole, hole, high, 7, -0.4, 0, wall),
+             slab(-7.2, -4.8, 3.2, 7, -0.4, 0, wall), slab(-7.2, -4.8, 0, 3.2, -0.5, -0.4, pit),
+             slab(-10.2, -10, 0, 7, 0, 24, wall), slab(10, 10.2, 0, 7, 0, 24, wall), slab(-10, 10, 0, 7, 23.8, 24, wall),
+             slab(-10, 10, -0.1, 0, 0, 5.8, floor), slab(-10, 10, -2.1, -2, 5.8, 14.8, pit),
+             slab(-10, 10, -0.1, 0, 14.8, 23.8, floor), slab(-10, 10, 7, 7.3, -0.4, 24, wall),
+             slab(-1.5, 1.5, -0.3, 0.02, 11.8, 13.8, steel)]
+    # The rail, the posts (the one behind the fan cut), the pipes and the cable tray.
+    stand += [slab(-4.5, 9.8, 2.43, 2.57, 0, 0.045, steel), slab(-9.8, -7.5, 2.43, 2.57, 0, 0.045, steel),
+              slab(-1.07, -0.93, 0, low + 0.01 - 0.17, 0, 0.065, steel), slab(-1.07, -0.93, 6.1, 7, 0, 0.065, steel),
+              slab(3.93, 4.07, 0, 7, 0, 0.065, steel), slab(8.93, 9.07, 0, 7, 0, 0.065, steel),
+              slab(-9.8, 9.8, 6.2, 6.29, 0.1, 0.19, steel), slab(-9.8, 9.8, 6.42, 6.49, 0.1, 0.19, steel),
+              slab(-0.25, 0.25, 6.66, 6.74, 0, 14, steel), slab(2.1, 3.4, 0, 2.16, 0, 0.3, steel),
+              slab(-7.2, -4.8, 3.75, 4.25, 0.2, 0.25, pit)]
+
+    def disc(name, z, radius, material):
+        points = [blender(V(radius * math.cos(a), 4.75 + radius * math.sin(a), z))
+                  for a in (2 * math.pi * i / 48 for i in range(48))]
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(points, [], [tuple(range(48))])
+        mesh.materials.append(material)
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    # The duct in three rings, each paler than the one before, and the lamp at its end.
+    for (z0, z1), level in zip(((0, -0.45), (-0.45, -0.9), (-0.9, -1.3)), (0.2, 0.45, 0.9)):
+        n = 48
+        points = [blender(V(1.13 * math.cos(a), 4.75 + 1.13 * math.sin(a), z))
+                  for z in (z0, z1) for a in (2 * math.pi * i / n for i in range(n))]
+        mesh = bpy.data.meshes.new('preview_duct')
+        mesh.from_pydata(points, [], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)])
+        mesh.materials.append(glow_material(f'Preview_Duct{level}', (0.8, 0.9, 1.0), level))
+        obj = bpy.data.objects.new('preview_duct', mesh)
+        scene.collection.objects.link(obj)
+        stand.append(obj)
+    stand.append(disc('preview_diffuser', -1.3, 1.13, glow_material('Preview_Diffuser', (0.82, 0.92, 1.0), 2.1)))
+
+    stand += [slab(x - 1.2, x + 1.2, 6.94, 6.95, z - 0.6, z + 0.6, lamp) for x in (-5, 0, 5) for z in (4, 11, 18)]
+    for z, power in ((3.5, 130), (11, 130), (19, 130)):
+        stand.append(area_lamp(f'preview_ceiling{z}', (0.96, 0.96, 1.0), power, (0.0, 6.5, z), 6.0, (0, -1, 0)))
+    stand.append(area_lamp('preview_bounce', (0.95, 0.95, 1.0), 90, (0.0, 0.6, 9.0), 8.0, (0, 1, -0.6)))
+    stand.append(area_lamp('preview_work', (0.82, 0.9, 1.0), 25, (0.0, 4.75, -1.0), 1.8, (0, -0.35, 1)))
+    shoot(out_dir, FAN_EYES)
+    for obj in (*stand, *items):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
 def sun(name, energy, colour, toward, angle):
     light = bpy.data.lights.new(name, 'SUN')
     light.energy, light.color, light.angle = energy, colour, math.radians(angle)
@@ -3657,6 +3873,7 @@ def main():
         vault_views(preview, parts)
         skylight_views(preview, parts)
         triad_views(preview, parts)
+        fan_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

@@ -359,8 +359,8 @@ describe('the wall with the dock in it', () => {
     expect(plug.material).toBe(mats.wall);
     expect(plug.castShadow && plug.receiveShadow).toBe(true);
     expect(plug.visible).toBe(true);
-    // Room 1's window and room 6's dock, and no other holes.
-    expect(lab.plugs.map((p, i) => (p ? i : null)).filter((i) => i !== null)).toEqual([0, SIX]);
+    // Room 1's window, room 5's fan and room 6's dock, and no other holes.
+    expect(lab.plugs.map((p, i) => (p ? i : null)).filter((i) => i !== null)).toEqual([0, 4, SIX]);
     expect(windowOpening(room)).toBeNull();
     const [filling] = instanceBoxes(plug);
     const { x, z } = room.origin;

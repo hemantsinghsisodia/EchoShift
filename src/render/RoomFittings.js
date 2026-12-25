@@ -5,6 +5,7 @@ import { conduitBoxes, fixedArea, signAt, DOOR_HEIGHT } from './RoomKeepOuts.js'
 import { clockBox } from './ClockView.js';
 import { windowBox } from './ControlWindow.js';
 import { dockBox } from './HunterDock.js';
+import { fanBox } from './WallFan.js';
 import { triadBox } from './TriadView.js';
 import { PLAYER, WALL_THICKNESS, DOOR_WIDTH } from '../core/config.js';
 
@@ -145,8 +146,8 @@ function objectZones(cfg) {
 const clockZone = (room) => [clockBox(room)].filter(Boolean);
 /** The emblem of rings on an inner wall (see TriadView): on its wall only where it is, like a window. */
 const triadZone = (room) => [triadBox(room)].filter(Boolean);
-/** The control room's window or the Hunter dock: on its wall already, but only where it is, not up to the ceiling. */
-const glazedZone = (room) => [windowBox(room), dockBox(room)].filter(Boolean);
+/** The control room's window, the Hunter dock or a fan: on its wall already, but only where it is, not to the ceiling. */
+const glazedZone = (room) => [windowBox(room), dockBox(room), fanBox(room)].filter(Boolean);
 
 /** Everything a piece against a wall keeps out of, room-local. */
 function keepZones(room) {

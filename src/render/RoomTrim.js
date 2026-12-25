@@ -130,7 +130,8 @@ function clampsOn(steel, area) {
     const [nx, nz] = post.n;
     const front = { n: post.n, at: post.at + (nx + nz) * post.depth, rotY: Math.atan2(nx, nz) };
     for (const y of [RAIL_Y, SEAM_Y]) {
-      if (post.y1 < y + CLAMP_SIZE / 2) continue;
+      // A post a housing cuts stands in two pieces: a clamp goes on the one that is there.
+      if (post.y0 > y - CLAMP_SIZE / 2 || post.y1 < y + CLAMP_SIZE / 2) continue;
       const clamp = { ...piece('trim_stud', front, (post.from + post.to) / 2, y), scale, clamp: true };
       if (fits(clamp)) out.push(clamp);
     }

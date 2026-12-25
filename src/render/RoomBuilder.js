@@ -12,6 +12,7 @@ import { contactBoxes } from './LabDecor.js';
 import { COOLANT_Y, createCoolantMaterial } from './Coolant.js';
 import { splitWall, windowOpening } from './ControlWindow.js';
 import { dockOpening } from './HunterDock.js';
+import { fanOpening } from './WallFan.js';
 import { SKYLIGHT, lidGeometry, skylightCut, skylightPlace, spandrelGeometry } from './Skylight.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
@@ -97,8 +98,8 @@ function addLamp(fixtures, lamps, ceilingY, { x, z, w, d }) {
  * Builds all static lab geometry as a handful of instanced draw calls:
  * floors, walls, blocks, ceilings, lamps and edge strips; plus signs, the coolant in the pits and the escape chamber's
  * exit beam.
- * Returns per-room light anchor positions for the LightRig, and by room index the plugs of the walls with a window:
- * each fills its hole until the control room behind it is there to be seen (see ControlRoomView).
+ * Returns per-room light anchor positions for the LightRig, and by room index the plugs of the walls with a hole (a
+ * window, a dock or a fan): each fills it until what is behind it is there to be seen (see ControlRoomView).
  */
 export function buildLabGeometry(sim, mats, geos) {
   const group = new THREE.Group();
@@ -124,8 +125,8 @@ export function buildLabGeometry(sim, mats, geos) {
     const info = { room, lights: [], cones: [], signs: [], hasGlass: room.geometry.glass.length > 0 };
 
     for (const b of room.geometry.floors) floors.addBox(b);
-    // A window or a Hunter dock is a hole in what is drawn alone: the wall a player meets is the whole one.
-    const opening = windowOpening(room) ?? dockOpening(room);
+    // A window, a Hunter dock or a fan is a hole in what is drawn alone: the wall a player meets is the whole one.
+    const opening = windowOpening(room) ?? dockOpening(room) ?? fanOpening(room);
     const plug = new InstanceBatch();
     for (const b of room.geometry.walls) {
       const pieces = splitWall(b, opening);

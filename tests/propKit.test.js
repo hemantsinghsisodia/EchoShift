@@ -28,6 +28,7 @@ const PUZZLE_NODES = [
   'vault_frame', 'vault_jaw_side', 'vault_jaw_top', 'vault_strip_state',
   'skylight_collar', 'skylight_frame',
   'triad_plate', 'triad_rings', 'triad_strip_state',
+  'fan_guard', 'fan_housing', 'fan_rotor',
 ];
 
 const PROP_NODES = [
@@ -61,7 +62,7 @@ const boxOf = (name) => {
 
 describe('lab kit file', () => {
   it('stays small', () => {
-    expect(fs.statSync(FILE).size).toBeLessThan(1424 * 1024);
+    expect(fs.statSync(FILE).size).toBeLessThan(1488 * 1024);
   });
 
   it('has every part', () => {

@@ -22,7 +22,7 @@ export default {
   maxEchoes: 2,
   abilities: ['swap', 'freeze'],
   accent: 'blue',
-  decor: { theme: 'industrial' },
+  decor: { theme: 'industrial', fan: { wall: 'north', at: 0, y: 4.75 } },
   floors: [
     [-10, 3, 10, 12],
     [-10, -12, 10, -6],

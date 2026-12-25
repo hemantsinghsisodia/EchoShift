@@ -224,8 +224,8 @@ describe('the wall with the hole in it', () => {
     expect(plug.castShadow && plug.receiveShadow).toBe(true);
     expect(plug.visible).toBe(true);
     expect(plug.parent).toBe(lab.group);
-    // The only other one in the lab is for room 6's Hunter dock.
-    expect(Object.keys(lab.plugs)).toEqual(['0', '5']);
+    // The only others in the lab are for room 5's fan and room 6's Hunter dock.
+    expect(Object.keys(lab.plugs)).toEqual(['0', '4', '5']);
     const [filling] = instanceBoxes(plug);
     for (const x of [-7.19, -7, -6.81]) {
       for (let y = 1.95; y < 4.2; y += 0.25) {
@@ -240,7 +240,7 @@ describe('the wall with the hole in it', () => {
     expect(filling.max[1]).toBeCloseTo(westWall(sim.rooms[0]).max[1], 9);
     // Every other wall is drawn as it was without a window: only the one box is now several.
     const whole = buildStubbedLab(plainGame(), mats);
-    expect(Object.keys(whole.plugs)).toEqual(['5']);
+    expect(Object.keys(whole.plugs)).toEqual(['4', '5']);
     const before = instanceBoxes(whole.meshes.walls).map((b) => JSON.stringify(b));
     const after = drawn.map((b) => JSON.stringify(b));
     expect(before.filter((b) => !after.includes(b))).toHaveLength(1);

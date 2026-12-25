@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { wallSteel, buildWallSteel, STEEL_DEPTH } from '../src/render/WallSteel.js';
 import { roomArea, corridorArea, labAreas, roomTrim, corridorTrim } from '../src/render/RoomTrim.js';
 import { windowBox } from '../src/render/ControlWindow.js';
+import { fixedKeepOuts } from '../src/render/RoomKeepOuts.js';
 import { conduitRoutes } from '../src/render/Conduits.js';
 import { KIT_CATALOG, planDecor, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
 import { createMaterials } from '../src/render/Materials.js';
@@ -201,15 +202,17 @@ describe('wall steel layout', () => {
 
   it('stands posts 0.14 wide on multiples of 5, half a metre or more from a wall end or an inner corner', () => {
     let posts = 0;
-    for (const { name, runs, solids, height } of every()) {
+    for (const { name, runs, solids, height, room } of every()) {
+      // Where a snug object hides the cut (a fan's housing), a post stops short of it and starts again past it.
+      const snug = room ? fixedKeepOuts(room).filter((k) => k.snug) : [];
       for (const r of ofKind(runs, 'post')) {
         posts++;
         const where = describeRun(name, r);
         const centre = (r.from + r.to) / 2;
         expect(r.to - r.from, where).toBeCloseTo(0.14);
         expect(Math.abs(centre / 5 - Math.round(centre / 5)), where).toBeLessThan(1e-9);
-        expect([0, 0.14], where).toContain(r.y0);
-        expect(r.y1, where).toBeCloseTo(height);
+        expect([0, 0.14, ...snug.map((k) => k.max[1])], where).toContain(r.y0);
+        expect([height, ...snug.map((k) => k.min[1])], where).toContain(r.y1);
         for (const along of [centre - 0.49, centre + 0.49]) {
           expect(solids.some((s) => inside(s, ...point(r, along, 1, -0.01))), `${where} wall ends by ${along}`).toBe(true);
           expect(solids.some((s) => inside(s, ...point(r, along, height - 0.5, 0.01))), `${where} corner by ${along}`).toBe(false);

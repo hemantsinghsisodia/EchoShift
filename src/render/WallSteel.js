@@ -146,10 +146,17 @@ export function wallSteel(area) {
       for (let k = Math.ceil((start + POST_CLEAR) / POST_PITCH); k * POST_PITCH <= end - POST_CLEAR; k++) {
         const span = [k * POST_PITCH - POST_WIDTH / 2, k * POST_PITCH + POST_WIDTH / 2];
         const whole = (boxes, y0, y1) => clearOf([span], plane, y0, y1, depth, boxes).some(([s, e]) => e - s > POST_WIDTH - EPS);
-        if (!whole([...solids, ...kept('post')], SKIRTING, height)) continue;
+        // A `snug` space takes its own height out of a post, as its object hides the cut ends; any other takes the post.
+        const [snug, others] = [kept('post').filter((box) => box.snug), kept('post').filter((box) => !box.snug)];
+        if (!whole([...solids, ...others], SKIRTING, height)) continue;
         // Down to the floor, unless something low is in the way of its foot.
-        const y0 = whole([...kept('post'), ...conduits], 0, SKIRTING) ? 0 : SKIRTING;
-        out.push({ kind: 'post', n, at, from: span[0], to: span[1], y0, y1: height, depth });
+        const y0 = whole([...others, ...conduits], 0, SKIRTING) ? 0 : SKIRTING;
+        let pieces = [[y0, height]];
+        for (const box of snug) {
+          if (whole([box], box.min[1], box.max[1])) continue;
+          pieces = pieces.flatMap(([a, b]) => [[a, Math.min(b, box.min[1])], [Math.max(a, box.max[1]), b]].filter(([s, e]) => e - s >= MIN_RUN));
+        }
+        for (const [bottom, top] of pieces) out.push({ kind: 'post', n, at, from: span[0], to: span[1], y0: bottom, y1: top, depth });
       }
     }
   }

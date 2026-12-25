@@ -26,6 +26,7 @@ import { CraneView, CRANE_PARTS } from './CraneView.js';
 import { VaultView, VAULT_PARTS } from './VaultView.js';
 import { SkylightView, SKYLIGHT_PARTS } from './SkylightView.js';
 import { TriadView, TRIAD_PARTS } from './TriadView.js';
+import { WallFanView, FAN_PARTS } from './WallFanView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -319,6 +320,12 @@ export class SceneView {
         applyGlow(dock.material, ctx.mats.lab);
         this.roomGroups[i].add(dock.group);
         this.views[i].push(dock);
+      }
+      // And a ventilation fan in a wall, behind a plug like the window's.
+      if (room.cfg.decor?.fan && FAN_PARTS.every((name) => kit.has(name))) {
+        const fan = new WallFanView(this.sim, room, ctx, this.lab.plugs?.[i]);
+        this.roomGroups[i].add(fan.group);
+        this.views[i].push(fan);
       }
       // And a crane under the ceiling.
       if (room.cfg.decor?.crane && CRANE_PARTS.every((name) => kit.has(name))) {

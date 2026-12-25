@@ -582,6 +582,9 @@ body.touch #perf-overlay { top: 10px; max-width: 28vw; padding: 4px 6px; font-si
 #fade { position: fixed; inset: 0; pointer-events: none; z-index: 16; background: #fff; opacity: 0; transition: opacity 1.6s ease-in; }
 
 /* ---------- End screen ---------- */
+/* Open sky is behind it (see EscapeLook): only a little shade, and the panel darker for its text. */
+#end { background: radial-gradient(ellipse at center, rgba(8, 24, 70, 0.3), rgba(8, 20, 56, 0.12)); }
+#end .panel { --glass: rgba(8, 14, 34, 0.86); }
 .end { text-align: center; }
 .end-title { font-size: 38px; font-weight: 800; letter-spacing: 0.3em; color: #fff; text-shadow: 0 0 20px var(--green), 0 0 50px var(--blue); animation: logoPulse 3s infinite; }
 .end-sub { margin: 6px 0 26px; letter-spacing: 0.4em; font-size: 12px; color: var(--green); }

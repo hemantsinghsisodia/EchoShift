@@ -12,6 +12,7 @@ import { contactBoxes } from './LabDecor.js';
 import { COOLANT_Y, createCoolantMaterial } from './Coolant.js';
 import { splitWall, windowOpening } from './ControlWindow.js';
 import { dockOpening } from './HunterDock.js';
+import { SKYLIGHT, lidGeometry, skylightCut, skylightPlace, spandrelGeometry } from './Skylight.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -111,6 +112,7 @@ export function buildLabGeometry(sim, mats, geos) {
   const glass = new InstanceBatch();
   const roomInfo = [];
   const plugs = [];
+  const lids = [];
   const pitMat = createCoolantMaterial(mats.lab);
   // Light shafts would fog a bright room; only the escape chamber keeps one (its exit beam, with its own material).
   const coneMats = {};
@@ -154,7 +156,21 @@ export function buildLabGeometry(sim, mats, geos) {
       neon.add(b.min[0] - 0.005, y - t, b.min[2], b.min[0] + t, y + 0.005, b.max[2], c2, 2.2);
       neon.add(b.max[0] - t, y - t, b.min[2], b.max[0] + 0.005, y + 0.005, b.max[2], c2, 2.2);
     }
-    ceilings.add(minX - 0.2, h, minZ - 0.2, maxX + 0.2, h + 0.3, maxZ + 0.2);
+    // A skylight is a hole in what is drawn alone, too: its boxes leave a square, a flat of ceiling fills that round the
+    // circle, and a lid of the same closes it until the shaft and the sky are there to be seen (see SkylightView).
+    const ceiling = { min: [minX - 0.2, h, minZ - 0.2], max: [maxX + 0.2, h + 0.3, maxZ + 0.2] };
+    for (const piece of splitWall(ceiling, skylightCut(room, 0.3))) ceilings.addBox(piece);
+    const sky = skylightPlace(room);
+    if (sky) {
+      const flat = (geometry) => {
+        const mesh = new THREE.Mesh(geometry, mats.ceiling);
+        mesh.position.set(sky.x, h, sky.z);
+        group.add(mesh);
+        return mesh;
+      };
+      flat(spandrelGeometry(sky.radius, sky.radius + SKYLIGHT.cut));
+      lids[room.index] = flat(lidGeometry(sky.radius));
+    }
 
     for (const p of room.geometry.pits) {
       const mesh = new THREE.Mesh(geos.plane, pitMat);
@@ -206,7 +222,12 @@ export function buildLabGeometry(sim, mats, geos) {
       sign.position.set(room.origin.x, 4.2, minZ + 0.22);
       group.add(sign);
       info.signs.push(sign);
-      const beam = createLightCone(geos, createConeMaterial(COLORS.white, 0.32, 1.15), { x: room.origin.x, y: h - 0.05, z: room.origin.z }, h, 2.2);
+      // The exit beam. Under a skylight it starts as wide as the opening, all but, and widens to the floor. It is the
+      // day's light: it is not among the cones the ending puts out.
+      const { top, bottom, intensity } = SKYLIGHT.beam;
+      const shaft = sky ? { cone: new THREE.CylinderGeometry(top / (2 * bottom), 0.5, 1, 28, 1, true) } : geos;
+      const beam = createLightCone(shaft, createConeMaterial(COLORS.white, sky ? intensity : 0.32, 1.15),
+        { x: sky?.x ?? room.origin.x, y: h - 0.05, z: sky?.z ?? room.origin.z }, sky ? h - 0.05 : h, sky ? bottom : 2.2);
       group.add(beam);
       info.cones.push(beam);
     }
@@ -250,5 +271,5 @@ export function buildLabGeometry(sim, mats, geos) {
   });
   meshes.blocks.castShadow = meshes.blocks.receiveShadow = true;
   for (const m of Object.values(meshes)) group.add(m);
-  return { group, roomInfo, meshes, pitMat, coneMats, plugs };
+  return { group, roomInfo, meshes, pitMat, coneMats, plugs, lids };
 }

@@ -2605,6 +2605,34 @@ def vault_strip_state(g):
     vault_face(g, 'state', vault_door(0.04), vault_door(0.11), 0.056)
 
 
+# ---- skylight ---------------------------------------------------------------------------------------------------------
+# Room 9's skylight (SkylightView) round its own upright axis: the collar on the ceiling (y = 0, hanging below it) and the
+# steel frame with its glazing bars (y = 0 at the glazing; the game hangs it SKYLIGHT.depth higher).
+
+SKY_R = 1.35  # the opening, as the escape chamber's config gives it
+SKY_COLLAR = 1.52  # SKYLIGHT.collar past it, of src/render/Skylight.js
+SKY_HUB = 0.4  # PATCH.hub, of src/render/SkylightView.js: the floor's patch of sun has the shadows of these bars
+
+
+@part('skylight_collar', ground='ceiling')
+def skylight_collar(g):
+    lathe(g, 'steel', [(SKY_R, 0), (SKY_R + 0.015, -0.045), (SKY_COLLAR - 0.02, -0.045), (SKY_COLLAR, 0)], 32)
+    r = (SKY_R + SKY_COLLAR) / 2
+    for i in range(8):
+        a = (i + 0.5) * math.pi / 4
+        hexhead(g, (r * math.cos(a), -0.045, r * math.sin(a)), '-y', r=0.028, h=0.012)
+
+
+@part('skylight_frame')
+def skylight_frame(g):
+    lathe(g, 'steel', [(SKY_R - 0.1, 0.03), (SKY_R - 0.1, -0.03), (SKY_R + 0.005, -0.03)], 32)
+    lathe(g, 'steel', [(SKY_HUB - 0.035, 0.025), (SKY_HUB - 0.035, -0.025), (SKY_HUB + 0.035, -0.025),
+                       (SKY_HUB + 0.035, 0.025)], 16)
+    for i in range(6):
+        with g.frame(Matrix.Rotation(-i * math.pi / 3, 4, 'Y')):
+            box(g, 'steel', SKY_HUB + 0.02, SKY_R - 0.09, -0.025, 0.025, -0.022, 0.022, bevel=0, skip={'+y', '-x', '+x'})
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2774,11 +2802,13 @@ def check_budgets(tris):
         ('vault_jaw_side', tris['vault_jaw_side'], 178),
         ('vault_jaw_top', tris['vault_jaw_top'], 156),
         ('vault_strip_state', tris['vault_strip_state'], 16),
+        ('skylight_collar', tris['skylight_collar'], 340),
+        ('skylight_frame', tris['skylight_frame'], 360),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
                'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_',
-               'vault_')
+               'vault_', 'skylight_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -3221,6 +3251,63 @@ def vault_views(out_dir, parts):
             bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def skylight_views(out_dir, parts):
+    """
+    The skylight in a stand-in for the escape chamber (floor, walls, ceiling with its hole, its lamps, the pale shaft and a
+    blue sky): from just inside the door looking in, and from under it looking up.
+    """
+    scene = bpy.context.scene
+
+    def placed(name, at, **kw):
+        copy = parts[name].copy()
+        scene.collection.objects.link(copy)
+        copy.matrix_world = game_matrix(offset=at, **kw)
+        copy.hide_render = False
+        return copy
+
+    def round_of(name, points, faces, material):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([blender(Vector(p)) for p in points], [], faces)
+        mesh.materials.append(material)
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    items = [placed('skylight_collar', (0, 6, 0)), placed('skylight_frame', (0, 8.4, 0)),
+             placed('decor_cabinet', (2.88, 0, 3.8), yaw=math.pi), placed('decor_cabinet', (-3.8, 0, 3.25), yaw=math.pi / 2)]
+    stage_only(items)
+
+    wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
+    floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
+    lamp = glow_material('Preview_Lamp', (1.0, 0.95, 0.9), 2.2)
+    n, half = 64, SKY_R + 0.01
+    angles = [2 * math.pi * i / n for i in range(n)]
+    rim = [(SKY_R * math.sin(a), SKY_R * math.cos(a)) for a in angles]
+    square = [(half * math.sin(a) / max(abs(math.sin(a)), abs(math.cos(a))),
+               half * math.cos(a) / max(abs(math.sin(a)), abs(math.cos(a)))) for a in angles]
+    ring = [(i, (i + 1) % n) for i in range(n)]
+    stand = [slab(-4, 4, -0.1, 0, -4, 4, floor), slab(-4.2, -4, 0, 6, -4, 4, wall), slab(4, 4.2, 0, 6, -4, 4, wall),
+             slab(-4, 4, 0, 6, -4.2, -4, wall), slab(-4, -1.1, 0, 6, 4, 4.2, wall), slab(1.1, 4, 0, 6, 4, 4.2, wall),
+             slab(-1.1, 1.1, 3.2, 6, 4, 4.2, wall),
+             slab(-4, -half, 6, 6.3, -4, 4, wall), slab(half, 4, 6, 6.3, -4, 4, wall),
+             slab(-half, half, 6, 6.3, -4, -half, wall), slab(-half, half, 6, 6.3, half, 4, wall),
+             round_of('preview_spandrel', [(x, 6, z) for x, z in (*rim, *square)],
+                      [(i, n + i, n + j, j) for i, j in ring], wall)]
+    # The shaft in two bands, the upper one brighter, and the sky over it.
+    for y0, y1, glow in ((6, 7.3, 0.55), (7.3, 8.4, 0.95)):
+        stand.append(round_of('preview_shaft', [(x, y, z) for y in (y0, y1) for x, z in rim],
+                              [(i, j, n + j, n + i) for i, j in ring], glow_material(f'Preview_Shaft{glow}', (0.8, 0.85, 0.95), glow)))
+    stand.append(round_of('preview_sky', [(x, 8.45, z) for x, z in rim], [tuple(range(n))],
+                          glow_material('Preview_Sky', (0.08, 0.3, 0.9), 1.0)))
+    stand += [slab(x - 1.2, x + 1.2, 5.94, 5.95, z - 0.6, z + 0.6, lamp) for x in (-2, 2) for z in (-2, 2)]
+    stand.append(area_lamp('preview_bounce', (0.95, 0.95, 1.0), 160, (0.0, 2.0, 0.0), 5.0, (0, 1, 0)))
+    stand.append(area_lamp('preview_day', (1.0, 0.94, 0.82), 120, (0.0, 8.2, 0.0), 2.0, (0, -1, 0)))
+    shoot(out_dir, [('skylight_door', (0, 1.6, 3.5), (0, 3.6, 0)), ('skylight_up', (0.6, 1.6, 1.4), (0, 8.4, 0)),
+                    ('skylight_close', (1.6, 4.2, 1.9), (0, 6.4, 0))])
+    for obj in (*stand, *items):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
 def sun(name, energy, colour, toward, angle):
     light = bpy.data.lights.new(name, 'SUN')
     light.energy, light.color, light.angle = energy, colour, math.radians(angle)
@@ -3344,6 +3431,7 @@ def main():
         dock_views(preview, parts)
         crane_views(preview, parts)
         vault_views(preview, parts)
+        skylight_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

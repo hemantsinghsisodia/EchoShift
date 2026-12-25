@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
 import { isReactor } from './ReactorView.js';
+import { skylightPlace } from './Skylight.js';
 
 /**
  * Where a room's god rays come from, or null for rooms with none. The escape chamber shines from
@@ -9,6 +10,9 @@ import { isReactor } from './ReactorView.js';
  */
 export function pickGodRaySource(room) {
   if (room.kind === 'escape') {
+    // With a skylight the disc is up in the shaft, past the glazing bars and short of the sky.
+    const sky = skylightPlace(room);
+    if (sky) return { shape: 'disc', x: sky.x, y: sky.top + 0.04, z: sky.z, radius: sky.radius - 0.05, color: COLORS.white, strength: 0.2 };
     return { shape: 'disc', x: room.origin.x, y: room.h - 0.12, z: room.origin.z, radius: 1.0, color: COLORS.white, strength: 0.28 };
   }
   const core = room.objects.find((o) => isReactor(o, room));

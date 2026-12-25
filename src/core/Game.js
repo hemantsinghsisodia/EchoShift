@@ -4,12 +4,14 @@ import { Input } from './Input.js';
 import { Simulation } from './Simulation.js';
 import { Renderer } from '../render/Renderer.js';
 import { SceneView } from '../render/SceneView.js';
+import { EscapeLookUp } from '../render/EscapeLook.js';
+import { skylightPlace } from '../render/Skylight.js';
 import { AudioManager } from '../audio/AudioManager.js';
 import { UI } from '../ui/UI.js';
 import { TimelineEditor } from '../ui/TimelineEditor.js';
 import { Tutorial } from '../ui/Tutorial.js';
 import { loadSettings, saveSettings } from '../ui/Settings.js';
-import { TICK_RATE } from './config.js';
+import { PLAYER, TICK_RATE } from './config.js';
 import { isPortrait, isTouchDevice } from './device.js';
 import { playerDeathNotice } from './playerDeathNotice.js';
 import { TouchControls } from '../ui/TouchControls.js';
@@ -81,6 +83,7 @@ export class Game {
     this.loop = new FixedLoop({ step: () => this.step(), render: (a, dt) => this.render(a, dt) });
     this.state = 'menu';
     this.time = 0;
+    this.escapeLook = new EscapeLookUp();
     this.autopilot = null;
     this.firstRun = true;
     this.showDebug = new URLSearchParams(location.search).has('debug');
@@ -298,7 +301,7 @@ export class Game {
     const look = menu ? { yaw: Math.sin(this.time * 0.12) * 0.55, pitch: 0.02 + Math.sin(this.time * 0.07) * 0.05 } : { yaw: this.input.yaw, pitch: this.input.pitch };
     const autoTier = this.adaptive.sample(dt, this.time);
     if (autoTier) this.applyTier(autoTier);
-    this.view.render(alpha, dt, this.time, look);
+    this.view.render(alpha, dt, this.time, this.lookUp(dt, look));
     this.audio.setListener(this.sim.player.pos, look.yaw);
     if (!menu) {
       this.ui.update(this.sim);
@@ -308,6 +311,14 @@ export class Game {
     if (this.touch && !menu) this.touch.sync(this.sim);
     if (this.showDebug) this.updateDebug(dt);
     if (this.settings.showFps) this.updatePerf(dt);
+  }
+
+  /** The look to draw with: `look` itself, but up at the skylight once the player has escaped (see EscapeLook). */
+  lookUp(dt, look) {
+    const { player, room, state } = this.sim;
+    const escaped = state === 'escaped';
+    const eye = escaped && { x: player.pos.x, y: player.pos.y + PLAYER.eye, z: player.pos.z };
+    return this.escapeLook.update(dt, escaped, look, eye, escaped ? skylightPlace(room) : null);
   }
 
   /**

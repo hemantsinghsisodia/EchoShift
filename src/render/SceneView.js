@@ -24,6 +24,7 @@ import { ControlRoomView, WINDOW_PARTS } from './ControlRoomView.js';
 import { HunterDockView, DOCK_PARTS } from './HunterDockView.js';
 import { CraneView, CRANE_PARTS } from './CraneView.js';
 import { VaultView, VAULT_PARTS } from './VaultView.js';
+import { SkylightView, SKYLIGHT_PARTS } from './SkylightView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -239,6 +240,7 @@ export class SceneView {
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
     this.particles.setLit(tier.atmosphere);
     for (const view of this.hunterViews) view?.applyTier(tier);
+    for (const views of this.views) for (const view of views) view.applyTier?.(tier);
   }
 
   distToPlayer(p) {
@@ -329,6 +331,13 @@ export class SceneView {
         this.roomGroups[i].add(vault.group);
         this.views[i].push(vault);
       }
+      // And a skylight: with it the shaft and the sky take the place of the lid in the ceiling.
+      if (room.cfg.decor?.skylight && SKYLIGHT_PARTS.every((name) => kit.has(name))) {
+        const skylight = new SkylightView(this.sim, room, ctx, this.lab.lids?.[i]);
+        skylight.applyTier(this.renderer.tier);
+        this.roomGroups[i].add(skylight.group);
+        this.views[i].push(skylight);
+      }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);
   }
@@ -363,10 +372,13 @@ export class SceneView {
 
   updateCamera(alpha, dt, look) {
     const pl = this.sim.player;
+    // Once out, the player stands where the last step left them: nothing moves the camera behind the results.
+    const escaped = this.sim.state === 'escaped';
+    if (escaped) alpha = 1;
     const x = pl.prevPos.x + (pl.pos.x - pl.prevPos.x) * alpha;
     const y = pl.prevPos.y + (pl.pos.y - pl.prevPos.y) * alpha;
     const z = pl.prevPos.z + (pl.pos.z - pl.prevPos.z) * alpha;
-    const walking = pl.grounded && (pl.flags & FLAG_WALKING) !== 0 && this.sim.state !== 'dying';
+    const walking = pl.grounded && (pl.flags & FLAG_WALKING) !== 0 && this.sim.state !== 'dying' && !escaped;
     const speed = Math.hypot(pl.vel.x, pl.vel.z);
     this.bobAmount += ((walking ? 1 : 0) - this.bobAmount) * Math.min(1, dt * 8);
     this.bobPhase += dt * speed * 2.1;
@@ -376,7 +388,9 @@ export class SceneView {
     const s = this.shake.update(dt);
     const cam = this.camera;
     const yaw = look.yaw;
-    cam.position.set(x + Math.cos(yaw) * bobX + s.x, y + PLAYER.eye + bobY - this.landDip + s.y, z - Math.sin(yaw) * bobX + s.z);
+    // `look.eye`: where the view is once it leaves the player (see EscapeLook).
+    const eye = look.eye ?? { x, y: y + PLAYER.eye, z };
+    cam.position.set(eye.x + Math.cos(yaw) * bobX + s.x, eye.y + bobY - this.landDip + s.y, eye.z - Math.sin(yaw) * bobX + s.z);
     cam.rotation.set(look.pitch + s.pitch, yaw + s.yaw, s.roll + bobX * 0.3);
     this.swapFlash = Math.max(0, (this.swapFlash ?? 0) - dt * 3);
     const fov = 75 + this.swapFlash * 12;

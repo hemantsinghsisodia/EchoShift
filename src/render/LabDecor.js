@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ceilingPanels } from './CeilingPanels.js';
+import { skylightFootprint } from './Skylight.js';
 import { createPropKit, createKitMaterial } from './PropKit.js';
 import { planFittings, smallRng, themeOf } from './RoomFittings.js';
 import { buildRunGeometry } from './FittingRuns.js';
@@ -153,10 +154,12 @@ function planCeiling(room, catalog, rng, trays) {
   const solids = [...(cfg.blocks ?? []), ...(cfg.glass ?? []), ...(cfg.walls ?? [])].map((b) => aabb(b[0], b[2], b[3], b[5]));
   const lamps = ceilingPanels({ minX: -hw, maxX: hw, minZ: -hd, maxZ: hd }).map((l) => aabb(l.x - l.w / 2, l.z - l.d / 2, l.x + l.w / 2, l.z + l.d / 2));
   const cables = trays.map((t) => (t.axis === 'x' ? aabb(t.a, t.c - 0.22, t.b, t.c + 0.22) : aabb(t.c - 0.22, t.a, t.c + 0.22, t.b)));
+  const skylight = skylightFootprint(cfg);
 
   function blocked(p, spec) {
     const box = decorFootprint(p, spec);
     if (box.minX < -hw - 0.02 || box.maxX > hw + 0.02 || box.minZ < -hd - 0.02 || box.maxZ > hd + 0.02) return true;
+    if (skylight && overlaps(box, skylight, 0.1)) return true;
     for (const lamp of lamps) if (overlaps(box, lamp, 0.15)) return true;
     for (const cable of cables) if (overlaps(box, cable, 0.1)) return true;
     for (const pit of pits) if (overlaps(box, pit, PIT_PAD)) return true;

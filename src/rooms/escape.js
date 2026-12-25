@@ -11,6 +11,6 @@ export default {
   entranceX: 0,
   maxEchoes: 0,
   accent: 'white',
-  decor: { theme: 'lab' },
+  decor: { theme: 'lab', skylight: { x: 0, z: 0, radius: 1.35 } },
   objects: [],
 };

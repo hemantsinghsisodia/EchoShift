@@ -22,6 +22,7 @@ const PUZZLE_NODES = [
   'reactor_ring_outer', 'reactor_ring_outer_state', 'reactor_ring_mid', 'reactor_ring_inner', 'reactor_ring_inner_state',
   'reactor_crown',
   'clock_case', 'clock_hand', 'clock_ring_state',
+  'window_frame', 'control_room', 'control_chair', 'control_plan_state',
 ];
 
 const PROP_NODES = [
@@ -55,7 +56,7 @@ const boxOf = (name) => {
 
 describe('lab kit file', () => {
   it('stays small', () => {
-    expect(fs.statSync(FILE).size).toBeLessThan(1024 * 1024);
+    expect(fs.statSync(FILE).size).toBeLessThan(1152 * 1024);
   });
 
   it('has every part', () => {
@@ -254,6 +255,7 @@ const MOVING = {
   decor_tanks: ['level', 'needle'],
   decor_cabinet: ['blink'],
   decor_rack: ['blink'],
+  control_room: ['bar', 'wave'],
 };
 /** The openings of the screens that hold graph lines and bars: [left, right], [bottom, top]. */
 const SCREENS = {

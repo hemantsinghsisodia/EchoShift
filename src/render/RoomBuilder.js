@@ -10,6 +10,7 @@ import { buildWallSteel } from './WallSteel.js';
 import { labAreas } from './RoomTrim.js';
 import { contactBoxes } from './LabDecor.js';
 import { COOLANT_Y, createCoolantMaterial } from './Coolant.js';
+import { splitWall, windowOpening } from './ControlWindow.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -94,7 +95,8 @@ function addLamp(fixtures, lamps, ceilingY, { x, z, w, d }) {
  * Builds all static lab geometry as a handful of instanced draw calls:
  * floors, walls, blocks, ceilings, lamps and edge strips; plus signs, the coolant in the pits and the escape chamber's
  * exit beam.
- * Returns per-room light anchor positions for the LightRig.
+ * Returns per-room light anchor positions for the LightRig, and by room index the plugs of the walls with a window:
+ * each fills its hole until the control room behind it is there to be seen (see ControlRoomView).
  */
 export function buildLabGeometry(sim, mats, geos) {
   const group = new THREE.Group();
@@ -107,6 +109,7 @@ export function buildLabGeometry(sim, mats, geos) {
   const lamps = new InstanceBatch();
   const glass = new InstanceBatch();
   const roomInfo = [];
+  const plugs = [];
   const pitMat = createCoolantMaterial(mats.lab);
   // Light shafts would fog a bright room; only the escape chamber keeps one (its exit beam, with its own material).
   const coneMats = {};
@@ -118,7 +121,19 @@ export function buildLabGeometry(sim, mats, geos) {
     const info = { room, lights: [], cones: [], signs: [], hasGlass: room.geometry.glass.length > 0 };
 
     for (const b of room.geometry.floors) floors.addBox(b);
-    for (const b of room.geometry.walls) walls.addBox(b);
+    // A window is a hole in what is drawn alone: the wall a player meets is the whole one.
+    const opening = windowOpening(room);
+    const plug = new InstanceBatch();
+    for (const b of room.geometry.walls) {
+      const pieces = splitWall(b, opening);
+      for (const piece of pieces) walls.addBox(piece);
+      if (pieces.length === 1) continue;
+      // One box of the same wall over the hole, up to the wall's top: its cornice hangs from the top of the box drawn.
+      const [x0, x1] = [Math.max(b.min[0], opening.min[0]), Math.min(b.max[0], opening.max[0])];
+      const [z0, z1] = [Math.max(b.min[2], opening.min[2]), Math.min(b.max[2], opening.max[2])];
+      plug.add(x0, opening.min[1], z0, x1, b.max[1], z1);
+    }
+    if (plug.items.length) plugs[room.index] = plug.build(geos.box, mats.wall);
     for (const b of room.geometry.glass) {
       glass.addBox(b);
       const alongX = b.max[0] - b.min[0] >= b.max[2] - b.min[2];
@@ -228,7 +243,11 @@ export function buildLabGeometry(sim, mats, geos) {
   // The floor is the mirror of the Ultra planar reflection, so the mirrored view must not draw it.
   meshes.floors.layers.set(NO_REFLECTION_LAYER);
   meshes.walls.castShadow = meshes.walls.receiveShadow = true;
+  plugs.forEach((plug) => {
+    plug.castShadow = plug.receiveShadow = true;
+    group.add(plug);
+  });
   meshes.blocks.castShadow = meshes.blocks.receiveShadow = true;
   for (const m of Object.values(meshes)) group.add(m);
-  return { group, roomInfo, meshes, pitMat, coneMats };
+  return { group, roomInfo, meshes, pitMat, coneMats, plugs };
 }

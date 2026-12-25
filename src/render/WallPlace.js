@@ -1,0 +1,33 @@
+import { WALL_THICKNESS } from '../core/config.js';
+
+/**
+ * Where a room's feature hangs on one of its walls (the clock, the control room's window). Its config names it as
+ * `{ wall, at, y }`: `at` runs along the wall, `y` is the middle's height, both room-local.
+ */
+
+/** For each wall, the way its face looks into the room, [x, z]. A feature's `at` runs along the other axis. */
+export const WALLS = { west: [1, 0], east: [-1, 0], north: [0, 1], south: [0, -1] };
+
+/**
+ * The point on the wall's face at the feature's middle, room-local, with the turn (`rotY`) that makes the feature's own
+ * +z look into the room.
+ */
+export function wallPlace({ w, d }, { wall, at, y }) {
+  const [nx, nz] = WALLS[wall];
+  const x = nx ? -nx * (w / 2 - WALL_THICKNESS / 2) : at;
+  const z = nz ? -nz * (d / 2 - WALL_THICKNESS / 2) : at;
+  return { x, y, z, rotY: Math.atan2(nx, nz) };
+}
+
+/**
+ * A box on the wall, room-local `{ min, max }`: `halfAlong` to each side of the feature's middle, `halfUp` above and
+ * below it, and `depth` out into the room from the face (negative: back into the wall).
+ */
+export function wallBox(room, spec, halfAlong, halfUp, depth) {
+  const [nx, nz] = WALLS[spec.wall];
+  const { x, y, z } = wallPlace(room, spec);
+  const middle = [x, y, z];
+  const half = [nx ? 0 : halfAlong, halfUp, nz ? 0 : halfAlong];
+  const out = [nx * depth, 0, nz * depth];
+  return { min: middle.map((v, i) => v - half[i] + Math.min(0, out[i])), max: middle.map((v, i) => v + half[i] + Math.max(0, out[i])) };
+}

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { CYCLE_SECONDS, CYCLE_TICKS, WALL_THICKNESS } from '../core/config.js';
+import { CYCLE_SECONDS, CYCLE_TICKS } from '../core/config.js';
 import { energyShared } from './EnergyMaterials.js';
 import { kitMesh } from './ViewParts.js';
+import { wallBox, wallPlace } from './WallPlace.js';
 
 /**
  * A big wall clock (see tools/build_lab_kit.py) whose one hand goes round once an Echo cycle, in step with the HUD's
@@ -16,31 +17,19 @@ export const CLOCK = {
 
 export const CLOCK_PARTS = ['clock_case', 'clock_hand', 'clock_ring_state'];
 
-/** For each wall, the way its face looks into the room, [x, z]. A clock's `at` runs along the other axis. */
-const WALLS = { west: [1, 0], east: [-1, 0], north: [0, 1], south: [0, -1] };
-
 /**
  * Where a room's clock hangs: the middle of its back on the wall's face, room-local, with the turn (`rotY`) that makes
  * its own +z look into the room. Null in a room without one.
  */
-export function clockPlace({ cfg, w, d }) {
-  const clock = cfg.decor?.clock;
-  if (!clock) return null;
-  const [nx, nz] = WALLS[clock.wall];
-  const x = nx ? -nx * (w / 2 - WALL_THICKNESS / 2) : clock.at;
-  const z = nz ? -nz * (d / 2 - WALL_THICKNESS / 2) : clock.at;
-  return { x, y: clock.y, z, rotY: Math.atan2(nx, nz) };
+export function clockPlace(room) {
+  const clock = room.cfg.decor?.clock;
+  return clock ? wallPlace(room, clock) : null;
 }
 
 /** The box a room's clock takes, room-local `{ min, max }`, for its dressing to keep clear of. Null without one. */
 export function clockBox(room) {
-  const place = clockPlace(room);
-  if (!place) return null;
-  const [nx, nz] = WALLS[room.cfg.decor.clock.wall];
-  const middle = [place.x, place.y, place.z];
-  const half = [nx ? 0 : CLOCK.radius, CLOCK.radius, nz ? 0 : CLOCK.radius];
-  const out = [nx * CLOCK.depth, 0, nz * CLOCK.depth];
-  return { min: middle.map((v, i) => v - half[i] + Math.min(0, out[i])), max: middle.map((v, i) => v + half[i] + Math.max(0, out[i])) };
+  const clock = room.cfg.decor?.clock;
+  return clock ? wallBox(room, clock, CLOCK.radius, CLOCK.radius, CLOCK.depth) : null;
 }
 
 /**

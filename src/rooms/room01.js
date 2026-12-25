@@ -19,7 +19,8 @@ export default {
   exitX: 0,
   maxEchoes: 2,
   accent: 'blue',
-  decor: { theme: 'lab' },
+  // The window behind the plate, with the control room past it (drawn only): see ControlRoomView.
+  decor: { theme: 'lab', window: { wall: 'west', at: 2.5, y: 3.05 } },
   walls: [...wallX(-1, -7, 7, [[0, 2.4]])],
   objects: [
     { type: 'plate', id: 'pA', pos: [-4.5, 0, 2.5] },

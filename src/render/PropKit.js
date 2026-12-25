@@ -157,7 +157,8 @@ export function createPropKit(gltf) {
 }
 
 const float = (x) => x.toFixed(4);
-const KIT_TABLES = /* glsl */ `
+/** The looks as GLSL tables, for the kit material and for the control room's own (see ControlRoomView). */
+export const KIT_TABLES = /* glsl */ `
   const vec3 KIT_COLOR[${LOOK.length}] = vec3[](${LOOK.map((l) => `vec3(${l.color.map(float).join(', ')})`).join(', ')});
   const vec2 KIT_PBR[${LOOK.length}] = vec2[](${LOOK.map((l) => `vec2(${float(l.roughness)}, ${float(l.metalness)})`).join(', ')});
 `;
@@ -165,9 +166,9 @@ const KIT_TABLES = /* glsl */ `
 /**
  * The moving details (see KIT_MOTION), worked out per vertex. Every movement is an offset in the part's own upright plane,
  * scaled by `drive`, which runs out with the lab's power, so the machines stop in the blackout. `vLevel` is how brightly a
- * lit surface glows.
+ * lit surface glows. It reads `aMotion`, `uTime` and `uPower`, and moves `transformed`.
  */
-const kitMotion = ({ kinds, still, screen, wave, bar, level, needle, blink }) => /* glsl */ `
+export const kitMotion = ({ kinds, still, screen, wave, bar, level, needle, blink }) => /* glsl */ `
   {
     float drive = max(uPower - ${float(still)}, 0.0) / ${float(1 - still)};
     float instance = float(gl_InstanceID);

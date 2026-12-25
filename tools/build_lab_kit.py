@@ -1913,6 +1913,237 @@ def clock_ring_state(g):
     lathe(g, 'state', [(0.914, 0.091), (0.816, 0.091)], 2 * CLOCK_SEG, axis='z')
 
 
+# ---- control room -----------------------------------------------------------------------------------------------------
+# What is seen through room 1's observation window (ControlRoomView). Origin at the middle of the opening, on the wall's
+# face, +z into room 1, x to the right as room 1 sees it. The control room lies behind the wall (z < 0): its floor is 1.3 m
+# above room 1's, and from the floor of room 1 one looks up into it over the sill, so what counts stands high.
+
+WINDOW_HW, WINDOW_HH = 2.0, 1.15  # half of WINDOW.width and height in src/render/ControlWindow.js
+WINDOW_REACH = 0.14  # WINDOW.frame
+WINDOW_FACE = 0.062  # how far the frame stands off the wall: with its bolts, within WINDOW.depth
+LINING = 0.03
+WINDOW_BACK = -0.41  # just past the wall's far face
+MULLIONS = (-0.657, 0.657)
+MULLION_HW = 0.028
+
+CONTROL_HW = 2.6
+CONTROL_FLOOR, CONTROL_CEILING = -1.75, 1.45
+CONTROL_BACK = -3.4
+DESK_TOP = -1.02  # 2.03 m above room 1's floor: just clear of the sill
+SCREEN_AT = (0, 0.3, -3.33)  # the big screen's face, which the game draws the plan on
+
+
+@part('window_frame')
+def window_frame(g):
+    iw, ih = WINDOW_HW - LINING, WINDOW_HH - LINING
+    prism(g, 'metal', octagon(WINDOW_HW + WINDOW_REACH, WINDOW_HH + WINDOW_REACH, 0.09), 'z', 0, WINDOW_FACE,
+          bevel=0.018, holes=[rect(iw, ih)], skip={'cap0'})
+    # The hole's lining, right through the wall: four faces looking into the opening.
+    for y, up in ((-ih, 1), (ih, -1)):
+        quad(g, 'metal', (-iw, y, WINDOW_BACK), (iw, y, WINDOW_BACK), (iw, y, 0), (-iw, y, 0), (0, up, 0))
+    for x, way in ((-iw, 1), (iw, -1)):
+        quad(g, 'metal', (x, -ih, WINDOW_BACK), (x, ih, WINDOW_BACK), (x, ih, 0), (x, -ih, 0), (way, 0, 0))
+    for x in MULLIONS:
+        box(g, 'metal', x - MULLION_HW, x + MULLION_HW, -ih, ih, -0.16, -0.075, bevel=0.012, skip={'-y', '+y', '-z'})
+    # A steel bead round each of the three panes, which hang at z = -0.12.
+    edges = [-iw, MULLIONS[0] - MULLION_HW, MULLIONS[0] + MULLION_HW, MULLIONS[1] - MULLION_HW, MULLIONS[1] + MULLION_HW, iw]
+    for x0, x1 in zip(edges[::2], edges[1::2]):
+        cx, hw = (x0 + x1) / 2, (x1 - x0) / 2
+        prism(g, 'steel', rect(hw, ih, cx), 'z', -0.128, -0.092, bevel=0, holes=[rect(hw - 0.018, ih - 0.018, cx)],
+              skip={'cap0', 's0', 's1', 's2', 's3'})
+    for x in (-(WINDOW_HW + 0.058), WINDOW_HW + 0.058):
+        for y in (-(WINDOW_HH + 0.058), WINDOW_HH + 0.058):
+            bolt(g, (x, y, WINDOW_FACE), 'z', r=0.03, h=0.016)
+
+
+def tiled(g, place, normal, us, vs, mat):
+    """A face of the control room as a grid of flat cells between the cuts `us` and `vs`; `mat(i, j)` names each one."""
+    for i, (u0, u1) in enumerate(zip(us, us[1:])):
+        for j, (v0, v1) in enumerate(zip(vs, vs[1:])):
+            if mat(i, j):
+                quad(g, mat(i, j), place(u0, v0), place(u1, v0), place(u1, v1), place(u0, v1), normal)
+
+
+def joints(lo, hi, at, width=0.016):
+    """The cuts of a wall with a joint at each of `at`: the odd cells are the joints."""
+    return [lo, *(j + s * width / 2 for j in at for s in (-1, 1)), hi]
+
+
+def control_shell(g):
+    """Floor, ceiling and walls, seen from inside only. The wall panels are the lab's, but plainer."""
+    # A skirting and a rail at the lab's own rail height.
+    rows = [CONTROL_FLOOR, CONTROL_FLOOR + 0.13, -0.63, -0.6, CONTROL_CEILING]
+
+    def panelling(i, j):
+        return 'metal' if j == 0 else 'steel' if j == 2 or i % 2 else 'paint'
+
+    tiled(g, lambda u, v: (u, v, CONTROL_BACK), (0, 0, 1), joints(-CONTROL_HW, CONTROL_HW, (-1.3, 0, 1.3)), rows, panelling)
+    for x, way in ((-CONTROL_HW, 1), (CONTROL_HW, -1)):
+        tiled(g, lambda u, v, x=x: (x, v, u), (way, 0, 0), joints(CONTROL_BACK, WINDOW_BACK, (-2.4, -1.4)), rows, panelling)
+    xs, zs = [-CONTROL_HW, -1.3, 0, 1.3, CONTROL_HW], [CONTROL_BACK, -2.4, -1.4, WINDOW_BACK]
+    tiled(g, lambda u, v: (u, CONTROL_FLOOR, v), (0, 1, 0), xs, zs, lambda i, j: 'steel')
+    tiled(g, lambda u, v: (u, CONTROL_CEILING, v), (0, -1, 0), joints(-CONTROL_HW, CONTROL_HW, (-1.3, 0, 1.3)),
+          joints(CONTROL_BACK, WINDOW_BACK, (-2.4, -1.4)), lambda i, j: 'steel' if i % 2 or j % 2 else 'paint')
+    # The wall with the window in it, round the lining's far end.
+    iw, ih = WINDOW_HW - LINING, WINDOW_HH - LINING
+    tiled(g, lambda u, v: (u, v, WINDOW_BACK), (0, 0, -1), [-CONTROL_HW, -iw, iw, CONTROL_HW],
+          [CONTROL_FLOOR, -ih, ih, CONTROL_CEILING], lambda i, j: None if (i, j) == (1, 1) else 'paint')
+
+
+def monitor(g, x, turn, seed):
+    """
+    A slim screen on an arm at the back of the desk, facing the chair's side of it but swung `turn` degrees round, so
+    that from room 1 one sees its back and, from one side, some of its lit face.
+    """
+    z = -0.74
+    lathe(g, 'steel', [(0.062, 0), (0.052, 0.014), (0, 0.014)], 8, (x, DESK_TOP, z), 'y')
+    tube(g, 'steel', [(x, DESK_TOP, z), (x, DESK_TOP + 0.26, z), (x, DESK_TOP + 0.35, z)], 0.016, 6, caps=False)
+    with g.frame(Matrix.Translation((x, 0, z)) @ Matrix.Rotation(math.radians(turn), 4, 'Y')):
+        low, high = DESK_TOP + 0.18, DESK_TOP + 0.53
+        box(g, 'metal', -0.27, 0.27, low, high, 0.014, 0.05, bevel=0.01)
+        box(g, 'steel', -0.07, 0.07, low + 0.1, low + 0.22, -0.004, 0.014, bevel=0.006, skip={'+z'})
+        face, mid = 0.0515, (low + high) / 2
+        for k, w in enumerate((0.3, 0.19, 0.25)):
+            panel(g, 'emissive', -0.22 + w / 2, mid + 0.09 - k * 0.045, w, 0.014, face)
+        for k, h in enumerate((0.05, 0.09, 0.065, 0.11, 0.045)):
+            bar(g, -0.2 + k * 0.05, mid - 0.13, 0.026, h, face, (seed + k * 0.618) % 1)
+        panel(g, 'emissive', 0.14, mid - 0.075, 0.15, 0.1, face)
+        panel(g, 'metal', 0.14, mid - 0.075, 0.134, 0.084, face + 0.0006)
+        trace(g, 'emissive', [(0.08, mid - 0.09), (0.11, mid - 0.06), (0.14, mid - 0.085), (0.17, mid - 0.055), (0.2, mid - 0.07)],
+              0.008, face + 0.0012)
+
+
+def control_desk(g):
+    """The desk along the window, and what was left on it."""
+    box(g, 'steel', -2.2, 2.2, DESK_TOP - 0.05, DESK_TOP, -1.08, -0.47, bevel=0.012)
+    box(g, 'brass', -2.19, 2.19, DESK_TOP - 0.032, DESK_TOP - 0.016, -0.47, -0.465, bevel=0, skip={'-z'})
+    for x in (-1.95, 1.95):
+        box(g, 'metal', x - 0.22, x + 0.22, CONTROL_FLOOR, DESK_TOP - 0.05, -1.02, -0.56, bevel=0.012, skip={'-y', '+y'})
+
+    monitor(g, -1.38, 84, 0.13)
+    monitor(g, 1.46, -84, 0.57)
+
+    # A mug.
+    lathe(g, 'orange', [(0.04, 0), (0.047, 0.115), (0.039, 0.115), (0.036, 0.03), (0, 0.03)], 9, (0.3, DESK_TOP, -0.68), 'y', smooth=60)
+    tube(g, 'orange', [(0.34, DESK_TOP + 0.092, -0.68), (0.372, DESK_TOP + 0.082, -0.68), (0.372, DESK_TOP + 0.045, -0.68),
+                       (0.338, DESK_TOP + 0.03, -0.68)], 0.008, 4, caps=False)
+
+    # A gooseneck lamp, left on: its shade open below, with the bulb filling it and a lit lip round its edge.
+    lathe(g, 'metal', [(0.095, 0), (0.085, 0.026), (0, 0.026)], 9, (0.93, DESK_TOP, -0.82), 'y')
+    tube(g, 'brass', [(0.93, DESK_TOP + 0.02, -0.82), (0.94, DESK_TOP + 0.24, -0.83), (0.9, DESK_TOP + 0.4, -0.79),
+                      (0.8, DESK_TOP + 0.46, -0.72), (0.71, DESK_TOP + 0.43, -0.68)], 0.013, 5, caps=False)
+    at = (0.66, DESK_TOP + 0.3, -0.66)
+    lathe(g, 'metal', [(0.11, 0.014), (0.075, 0.09), (0.035, 0.13), (0, 0.13)], 10, at, 'y')
+    lathe(g, 'state', [(0.103, 0), (0.11, 0.014)], 10, at, 'y')
+    lathe(g, 'state', [(0, 0), (0.103, 0)], 10, at, 'y')
+
+    # A headset, set down.
+    for x in (-0.52, -0.34):
+        lathe(g, 'metal', [(0.05, 0), (0.05, 0.028), (0.03, 0.045), (0, 0.045)], 8, (x, DESK_TOP, -0.7), 'y')
+    tube(g, 'steel', [(-0.52, DESK_TOP + 0.04, -0.7), (-0.5, DESK_TOP + 0.11, -0.7), (-0.43, DESK_TOP + 0.14, -0.7),
+                      (-0.36, DESK_TOP + 0.11, -0.7), (-0.34, DESK_TOP + 0.04, -0.7)], 0.011, 5, caps=False)
+
+    # A clipboard and a keyboard.
+    with g.frame(Matrix.Translation((-0.04, 0, -0.67)) @ Matrix.Rotation(math.radians(-14), 4, 'Y')):
+        box(g, 'paint', -0.11, 0.11, DESK_TOP, DESK_TOP + 0.012, -0.14, 0.14, bevel=0, skip={'-y'})
+        box(g, 'brass', -0.045, 0.045, DESK_TOP + 0.012, DESK_TOP + 0.03, -0.135, -0.1, bevel=0, skip={'-y'})
+    box(g, 'metal', -1.05, -0.65, DESK_TOP, DESK_TOP + 0.024, -1.02, -0.88, bevel=0.008, skip={'-y'})
+
+
+def control_screens(g):
+    """The screen wall: the big screen (its face is control_plan_state) and six small ones round it."""
+    x, y, _ = SCREEN_AT
+    box(g, 'metal', x - 1.01, x + 1.01, y - 0.585, y + 0.585, CONTROL_BACK, -3.336, bevel=0.016, skip={'-z'})
+    for dx in (-1.01 + 0.045, 1.01 - 0.045):
+        for dy in (-0.585 + 0.045, 0.585 - 0.045):
+            hexhead(g, (x + dx, y + dy, -3.336), 'z', r=0.018, h=0.01, mat='steel')
+    face = -3.337
+    screens = ((-1.45, 0.62, 'wave'), (-1.45, 0.1, 'bars'), (1.45, 0.62, 'bars'), (1.45, 0.1, 'wave'),
+               (-0.56, -0.54, 'text'), (0.56, -0.54, 'wave'))
+    for n, (cx, cy, shows) in enumerate(screens):
+        box(g, 'metal', cx - 0.33, cx + 0.33, cy - 0.22, cy + 0.22, CONTROL_BACK, -3.34, bevel=0.014, skip={'-z'})
+        # A lit rule just inside the bezel.
+        for dx, dy, w, h in ((0, 0.182, 0.58, 0.009), (0, -0.182, 0.58, 0.009), (-0.29, 0, 0.009, 0.356), (0.29, 0, 0.009, 0.356)):
+            panel(g, 'emissive', cx + dx, cy + dy, w, h, face)
+        if shows == 'wave':
+            wave(g, cx - 0.24, 0.04, 13, cy + 0.035, 0.06, 21, 0.012, face + 0.0008)
+            for k, w in enumerate((0.21, 0.13)):
+                panel(g, 'emissive', cx - 0.24 + w / 2, cy - 0.09 - k * 0.045, w, 0.015, face)
+        elif shows == 'bars':
+            for k, h in enumerate((0.12, 0.22, 0.16, 0.27, 0.1)):
+                bar(g, cx - 0.2 + k * 0.1, cy - 0.135, 0.056, h, face + 0.0008, (n * 0.37 + k * 0.618) % 1)
+        else:
+            for k, (indent, w) in enumerate(((0, 0.3), (0.05, 0.38), (0.05, 0.22), (0, 0.42), (0.05, 0.17), (0, 0.26))):
+                panel(g, 'emissive', cx - 0.24 + indent + w / 2, cy + 0.125 - k * 0.05, w, 0.017, face)
+
+
+def control_fittings(g):
+    """A rack at one side, a shut door at the other, and a cable tray under the ceiling."""
+    x = 2.2
+    box(g, 'metal', x, CONTROL_HW, CONTROL_FLOOR, 1.0, -3.3, -2.3, bevel=0.016, skip={'-y', '+x'})
+    for k in range(9):
+        y = -1.46 + k * 0.27
+        quad(g, 'steel', (x - 0.002, y, -3.2), (x - 0.002, y, -2.4), (x - 0.002, y + 0.022, -2.4), (x - 0.002, y + 0.022, -3.2),
+             (-1, 0, 0))
+    for y, z in ((0.82, -2.46), (0.82, -2.56), (0.28, -2.46), (-0.26, -3.05), (-0.26, -2.95), (-0.8, -2.46), (-0.8, -2.56)):
+        quad(g, 'emissive', (x - 0.003, y, z), (x - 0.003, y, z - 0.04), (x - 0.003, y + 0.028, z - 0.04), (x - 0.003, y + 0.028, z),
+             (-1, 0, 0))
+
+    x = -CONTROL_HW
+    for y0, y1, z0, z1, skip in ((CONTROL_FLOOR, 0.33, -2.1, -2.02, {'-x', '-y'}), (CONTROL_FLOOR, 0.33, -3.08, -3.0, {'-x', '-y'}),
+                                 (0.33, 0.41, -3.08, -2.02, {'-x'})):
+        box(g, 'steel', x, x + 0.04, y0, y1, z0, z1, bevel=0.01, skip=skip)
+    quad(g, 'metal', (x + 0.008, CONTROL_FLOOR, -3.0), (x + 0.008, CONTROL_FLOOR, -2.1), (x + 0.008, 0.33, -2.1),
+         (x + 0.008, 0.33, -3.0), (1, 0, 0))
+    box(g, 'brass', x, x + 0.07, -0.7, -0.655, -2.32, -2.17, bevel=0.008, skip={'-x'})
+
+    for z in (-2.5, -2.16):
+        box(g, 'steel', -CONTROL_HW, CONTROL_HW, 1.27, 1.31, z - 0.014, z + 0.014, bevel=0, skip={'-x', '+x'})
+    for k in range(9):
+        cx = -2.4 + k * 0.6
+        box(g, 'steel', cx - 0.016, cx + 0.016, 1.275, 1.292, -2.5, -2.16, bevel=0, skip={'-z', '+z'})
+    for cx in (-1.8, 1.8):
+        box(g, 'metal', cx - 0.012, cx + 0.012, 1.31, CONTROL_CEILING, -2.34, -2.32, bevel=0, skip={'-y', '+y'})
+    for mat, radius, z, sag in (('metal', 0.026, -2.27, 0.0), ('orange', 0.015, -2.4, 0.016)):
+        tube(g, mat, [(-CONTROL_HW, 1.34, z), (-1.3, 1.31 + sag, z + 0.02), (0.3, 1.33, z - 0.03), (1.5, 1.31 + sag, z + 0.02),
+                      (CONTROL_HW, 1.34, z)], radius, 4, caps=False)
+
+
+@part('control_room')
+def control_room(g):
+    control_shell(g)
+    control_desk(g)
+    control_screens(g)
+    control_fittings(g)
+
+
+@part('control_chair', at=(-0.85, CONTROL_FLOOR, -1.75))
+def control_chair(g):
+    """A high-backed swivel chair facing the window: y = 0 is the floor, and the origin is on its swivel axis."""
+    for k in range(5):
+        with g.frame(Matrix.Rotation(k * 2 * math.pi / 5 + 0.3, 4, 'Y')):
+            box(g, 'metal', 0.02, 0.29, 0.055, 0.09, -0.024, 0.024, bevel=0, skip={'-x'})
+            box(g, 'metal', 0.27, 0.32, 0.0, 0.055, -0.028, 0.028, bevel=0, skip={'-y'})
+    lathe(g, 'steel', [(0.036, 0.08), (0.036, 0.47)], 8, (0, 0, 0), 'y')
+    prism(g, 'metal', octagon(0.25, 0.23, 0.07), 'y', 0.46, 0.545, bevel=0.025)
+    for x in (-0.285, 0.285):
+        box(g, 'steel', x - 0.016, x + 0.016, 0.5, 0.72, -0.07, -0.03, bevel=0, skip={'+y'})
+        box(g, 'metal', x - 0.038, x + 0.038, 0.72, 0.755, -0.15, 0.12, bevel=0)
+    box(g, 'steel', -0.035, 0.035, 0.5, 0.66, -0.275, -0.235, bevel=0)
+    # The back and the head rest, which stand dark against the screens.
+    prism(g, 'metal', octagon(0.23, 0.35, 0.1, 0, 0.95), 'z', -0.29, -0.215, bevel=0.025)
+    for x in (-0.07, 0.07):
+        box(g, 'steel', x - 0.008, x + 0.008, 1.29, 1.34, -0.262, -0.244, bevel=0, skip={'-y', '+y'})
+    prism(g, 'metal', octagon(0.14, 0.085, 0.045, 0, 1.41), 'z', -0.29, -0.21, bevel=0.025)
+    quad(g, 'orange', (-0.13, 1.1, -0.2135), (0.13, 1.1, -0.2135), (0.13, 1.122, -0.2135), (-0.13, 1.122, -0.2135), (0, 0, 1))
+
+
+@part('control_plan_state', at=SCREEN_AT)
+def control_plan_state(g):
+    """The big screen's face: the game draws its plan of room 1 on it."""
+    panel(g, 'state', 0, 0, 1.9, 1.05, 0)
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2068,10 +2299,14 @@ def check_budgets(tris):
         ('clock_case', tris['clock_case'], 1100),
         ('clock_hand', tris['clock_hand'], 200),
         ('clock_ring_state', tris['clock_ring_state'], 200),
+        ('window_frame', tris['window_frame'], 450),
+        ('control_room', tris['control_room'], 2400),
+        ('control_chair', tris['control_chair'], 450),
+        ('control_plan_state', tris['control_plan_state'], 4),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_')
+               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -2166,9 +2401,12 @@ def assemblies():
         reactor += [(name, stand) for name in names]
     # The wall clock ten seconds into a cycle, its light run down to the hand.
     clock = [('clock_case', {}), ('clock_hand', {'turn': 2 * turn * 10 / CLOCK_SECONDS}), ('clock_ring_state', {})]
+    # Room 1's window with all that is behind it, the chair turned aside as the game has it.
+    window = [('window_frame', {}), ('control_room', {}), ('control_chair', {'spin': math.radians(-35)}),
+              ('control_plan_state', {})]
     objects = [(door, -28, 14), (plate, 18, 32), (switch, 30, 30), (low, -30, 22), (node, 0, 14), (button, 30, 30),
                (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30), (reactor, 30, 6),
-               (clock, 24, 10)]
+               (clock, 24, 10), (window, 0, 0), (window, 26, 6)]
 
     def single(name, az=30, el=20, extra=None, **kw):
         return ([(name, kw)] + (extra or []), az, el)
@@ -2188,8 +2426,75 @@ def assemblies():
           ('laser_post_low', {'offset': (0.45, 0, 0), 'yaw': math.pi}),
           ('laser_lens_state', {'offset': (0.45, 0, 0), 'yaw': math.pi})], 18, 20),
         ([('door_leaf', {})], 24, 8),
+        single('window_frame', 24, 10), single('control_chair', 36, 16),
     ]
     return objects, props
+
+
+# Where the window views look from, in the window's own space: eye height in room 1 (1.6 m) is 1.45 under the middle of
+# the opening. The plate stands 2.3 m from the wall, level with that middle.
+WINDOW_EYES = (('window_plate', (0, -1.45, 2.3), (0, -0.35, -0.6)), ('window_aside', (-2.5, -1.45, 3.4), (0, -0.45, -1.2)),
+               ('window_far', (0, -1.45, 8.0), (0, -0.2, -1.0)))
+
+
+def window_views(out_dir, parts):
+    """
+    The window as a player sees it, in perspective, through a stand-in for room 1's wall. The game lights the control room
+    in its own shader, so two lamps stand in for that here: the screens' blue and the desk lamp's warm.
+    """
+    scene = bpy.context.scene
+    # scene.objects, not the top collection: the sheets' floor plane lives in a child one and would hide the window's top.
+    for obj in scene.objects:
+        obj.hide_render = obj.type in ('MESH', 'LIGHT')
+    scene.render.resolution_x, scene.render.resolution_y = 960, 540
+    scene.render.film_transparent = False
+
+    wall = bpy.data.materials.new('Preview_Wall')
+    wall.use_nodes = True
+    wall.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (0.62, 0.6, 0.56, 1)
+    outer_x, low, high = 7.0, -3.05, 1.95
+    points, faces = [], []
+    for x0, x1, y0, y1 in ((-outer_x, -WINDOW_HW, low, high), (WINDOW_HW, outer_x, low, high),
+                           (-WINDOW_HW, WINDOW_HW, low, -WINDOW_HH), (-WINDOW_HW, WINDOW_HW, WINDOW_HH, high)):
+        faces.append(range(len(points), len(points) + 4))
+        points += [blender(V(x, y, -0.001)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    mesh = bpy.data.meshes.new('preview_wall')
+    mesh.from_pydata(points, [], faces)
+    mesh.materials.append(wall)
+    scene.collection.objects.link(bpy.data.objects.new('preview_wall', mesh))
+
+    # The room's own sun, on the wall and the frame; what is behind the wall it cannot reach.
+    sun('window_key', 2.2, (1.0, 0.94, 0.86), (-0.4, 0.5, 0.75), 30)
+    for name, colour, power, at, size in (('screens', (0.3, 0.55, 1.0), 14, (0, 0.6, -2.9), 1.6),
+                                          ('lamp', (1.0, 0.6, 0.25), 3, (0.66, -0.76, -0.66), 0.08)):
+        light = bpy.data.lights.new(name, 'AREA')
+        light.color, light.energy, light.size = colour, power, size
+        obj = bpy.data.objects.new(name, light)
+        obj.location = blender(Vector(at))
+        if name == 'screens':
+            obj.rotation_euler = (-blender(V(0, 0, 1))).to_track_quat('Z', 'Y').to_euler()
+        scene.collection.objects.link(obj)
+
+    for name, turn in (('window_frame', 0), ('control_room', 0), ('control_chair', -35), ('control_plan_state', 0)):
+        source = parts[name]
+        copy = source.copy()
+        scene.collection.objects.link(copy)
+        anchor = source.location
+        copy.matrix_world = game_matrix(at=(anchor.x, anchor.z, -anchor.y), spin=math.radians(turn))
+        copy.hide_render = False
+
+    camera = bpy.data.objects.new('window_cam', bpy.data.cameras.new('window_cam'))
+    camera.data.type = 'PERSP'
+    camera.data.sensor_fit = 'VERTICAL'
+    camera.data.angle_y = math.radians(75)  # the game's field of view
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    for name, eye, target in WINDOW_EYES:
+        camera.location = blender(Vector(eye))
+        camera.rotation_euler = (blender(Vector(target)) - blender(Vector(eye))).to_track_quat('-Z', 'Y').to_euler()
+        scene.render.filepath = str(out_dir / f'{name}.png')
+        bpy.ops.render.render(write_still=True)
+        print(f'preview: {scene.render.filepath}')
 
 
 def fittings():
@@ -2340,6 +2645,7 @@ def main():
     over = check_budgets(tris)
     if preview:
         render_previews(preview, parts)
+        window_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

@@ -20,6 +20,7 @@ import { buildTrim } from './RoomTrim.js';
 import { createKitMaterial, createPropKit } from './PropKit.js';
 import { createReactorMaterial } from './ReactorView.js';
 import { CLOCK_PARTS, ClockView } from './ClockView.js';
+import { ControlRoomView, WINDOW_PARTS } from './ControlRoomView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -297,6 +298,12 @@ export class SceneView {
         const clock = new ClockView(this.sim, room, ctx);
         this.roomGroups[i].add(clock.group);
         this.views[i].push(clock);
+      }
+      // Nor is a window: with it the control room behind takes the place of the plug in the wall.
+      if (room.cfg.decor?.window && WINDOW_PARTS.every((name) => kit.has(name))) {
+        const control = new ControlRoomView(this.sim, room, ctx, this.lab.plugs?.[i]);
+        this.roomGroups[i].add(control.group);
+        this.views[i].push(control);
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);

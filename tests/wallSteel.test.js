@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import * as THREE from 'three';
 import { wallSteel, buildWallSteel, STEEL_DEPTH } from '../src/render/WallSteel.js';
 import { roomArea, corridorArea, labAreas, roomTrim, corridorTrim } from '../src/render/RoomTrim.js';
+import { windowBox } from '../src/render/ControlWindow.js';
 import { conduitRoutes } from '../src/render/Conduits.js';
 import { KIT_CATALOG, planDecor, mulberry32, decorFootprint } from '../src/render/LabDecor.js';
 import { createMaterials } from '../src/render/Materials.js';
@@ -246,7 +247,11 @@ describe('wall steel layout', () => {
   it('slants a loose end back to the wall, and only a loose one', () => {
     let loose = 0;
     for (const { room, name, runs } of rooms) {
-      const solids = solidsOf(room);
+      // The observation window's frame is not in the collision geometry, but it stands proud of the rail and hides its cut.
+      const glazed = windowBox(room);
+      const { x, z } = room.origin;
+      const frames = glazed ? [box(glazed.min[0] + x, glazed.min[1], glazed.min[2] + z, glazed.max[0] + x, glazed.max[1], glazed.max[2] + z)] : [];
+      const solids = [...solidsOf(room), ...frames];
       const roundels = roomTrim(room).filter((i) => i.name === 'trim_roundel');
       for (const r of runs.filter((o) => o.kind !== 'post')) {
         r.taper.forEach((tapered, end) => {

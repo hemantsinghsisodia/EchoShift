@@ -72,6 +72,7 @@ Notes:
 - Thin glowing strips (block and glass edges, floor conduits, platform rails) keep a minimum on-screen width of about a pixel with their energy preserved (`render/LineWiden.js`), so they fade out with distance instead of breaking into dashes, also below Ultra, where SMAA is the only anti-aliasing.
 - The walls are drawn two ways. The plates, their bevels, seams and bolts are in the wall shader, in world metres (`render/WallPlates.js`): one plate per 2.5 m up to the rail and 1.25 m rows above it, each 2.5 m cell either one plate or two halves, all box-filtered so they fade with distance instead of dashing; High and Ultra also tilt the shading across the bevels. The rails, posts (every 5 m), skirting and cornice are real geometry on every tier (`render/WallSteel.js`), one mesh and one draw call, cut round doors, signs, props and anything else against the wall; the shader paints the same steel underneath. Nothing about it collides. With `?debug=1` the look can be tuned live in `__echoDebug.game.view.mats.wall.userData.look`: `edge` is the bevel's top, bottom and side strength and the seam darkness; `finish` is the tone variation between plates, bolt strength, bevel tilt and the shade under the rail.
 - On every tier, lasers, plates, energy nodes, furnaces and lit bench edges colour the floor, walls, door frames and props around them. It is a top-down glow map (`render/GlowMap.js`) that the surface shaders read, with walls and benches casting shadows in it, worked out at the height of the floor, bench top or deck under each point, so no extra lights are drawn.
+- The light of the ceiling lamps, with three bounces, is worked out in advance and kept in one small file, `public/light/lab_light.bin` (`tools/bake_light.mjs`): soft pools under the lamps, walls that fall off toward corners and floor, shade under and beside the benches. It is a top-down map of the whole lab at 0.25 m with four 16-bit values per texel (the light on the surface facing up there, and on an upright one at three heights), and every lit surface of the lab reads it once per pixel (`render/LabLight.js`); the Echo, lamps, neon, lasers and glass do not. It only multiplies the light that is already there, never what a surface gives off, so the blackout and the emergency lighting work as before. Each room is scaled to the same average, so it moves light about rather than taking it away. Until the file has loaded, or if it cannot (offline, a browser without `DecompressionStream`, a file baked from other rooms), the lab looks as it would without it. The darker lower half of the walls and the other painted shade step back where the baked light does their work. With `?debug=1` all of it is live in `__echoDebug.game.view.mats.lab`: `uLightLook.value` is strength (0 off, 1 as baked; the game uses 1.8, so the pools read clearly), the share put on the lamps' direct light, warmth of the shaded parts and the darkest value; `uLightPaint.value` is the share kept of the lower half, the shade toward the floor, the cornice shade and the corner shade; `uLightPaint2.value` is that of the soft floor contact and the foot of the benches.
 - All lit surfaces share a baked, per-room environment map for reflections. The lab is bright (white walls, pale floor, ceiling lamps), so colour carries meaning: lasers, plates and objectives are saturated HDR colours drawn with normal blending, and their emissives drive the bloom.
 - Debug overlay (`?debug`) shows the active tier, FPS and draw calls.
 
@@ -129,8 +130,9 @@ corruption: [{ cycle: 2, at: 18.5, echo: 1, type: 'stare' }],
 | --- | --- |
 | `public/models/` | `lab_kit.glb` (doors, plates, consoles, laser posts, energy nodes, wall trim and props), `echo.glb` (the Echo's suit, skeleton and animations) and `hunter.glb` |
 | `public/textures/` | Baked floor, wall and ceiling maps (albedo, normal and occlusion-roughness-metal; the wall set is now worn by the benches), and the wall plates' albedo (`plate_albedo`, the one texture the walls read), each at 1k and 512px |
+| `public/light/` | `lab_light.bin`, the baked light of the lab: a small header (size, origin, texel size, a fingerprint of what it was baked from), then the map, row-differenced and deflated |
 | `docs/concepts/` | The concept pictures the look is built from |
-| `tools/` | The scripts that make the models and textures |
+| `tools/` | The scripts that make the models, textures and baked light |
 
 Everything in `public/` is made by those scripts, so it can be rebuilt after a change:
 
@@ -139,7 +141,10 @@ blender --background --factory-startup --python tools/build_lab_kit.py   # Blend
 blender --background --factory-startup --python tools/build_echo.py      # rebuilds the Echo's suit on its skeleton and animations; add -- --preview DIR for renders
 blender --background --factory-startup --python tools/build_hunter.py    # the Hunter; also takes -- --preview DIR
 python tools/bake_surfaces.py                                            # needs Pillow and NumPy; writes the textures (or name kinds: floor wall ceiling plate)
+node tools/bake_light.mjs                                                # about half a minute; writes public/light/lab_light.bin (--verbose for the steps)
 ```
+
+Bake the light again after any change to a room's walls, blocks, floors or ceiling lamps, or to the bake itself: `tests/lightData.test.js` compares the file's fingerprint and a fresh bake of one room with the file, and fails until it is redone.
 
 ## Project structure
 
@@ -153,13 +158,13 @@ src/
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), GlowMap (coloured light around lasers, plates and nodes), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, WallPlates (the walls' plate layout and shader), WallSteel (rails, posts, skirting, cornice), RoomTrim (brass studs, clamps, roundels, brackets), Conduits (where the floor wires run), LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), LabLight (loads the baked light and reads it in the shaders), LightFile (the baked light's file and the maths shared with the baker), LightBake (the baker itself, used by the tool and the tests and not shipped with the game), GlowMap (coloured light around lasers, plates and nodes), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, WallPlates (the walls' plate layout and shader), WallSteel (rails, posts, skirting, cornice), RoomTrim (brass studs, clamps, roundels, brackets), Conduits (where the floor wires run), LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
   ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks
 tests/                    Vitest suites
-public/                   models and baked textures
-tools/                    the scripts that build them
+public/                   models, baked textures and baked light
+tools/                    the scripts that build them (bake_light.mjs bakes the light)
 docs/concepts/            concept pictures
 ```
 
@@ -173,7 +178,7 @@ The simulation never imports Three.js. Rendering, audio and UI subscribe to simu
 
 ## Tests
 
-`npm test` covers Echo Swap (path offset, blink frames, line of sight, hazards, cooldown), Echo Freeze (exact event delay, plate holding, one-at-a-time), the furnace, Paradox, collision, movement, echo recording, echo replay (interpolation, yaw wrap-around, exactly-once events), interaction replay, paradox collapse, logic (including `sync` window edges), puzzle objects, room reset and death, room transitions and the ending. It also runs a **headless playthrough of every room** using the scripted solutions, checks that rooms 1, 3 and 4 can't be solved alone, and plays the whole game from start to escape. It also checks the parts of the rendering that need no GPU (model and door geometry, the Echo and Hunter views, the ending) and the style rules that keep the title card and the title buttons readable.
+`npm test` covers Echo Swap (path offset, blink frames, line of sight, hazards, cooldown), Echo Freeze (exact event delay, plate holding, one-at-a-time), the furnace, Paradox, collision, movement, echo recording, echo replay (interpolation, yaw wrap-around, exactly-once events), interaction replay, paradox collapse, logic (including `sync` window edges), puzzle objects, room reset and death, room transitions and the ending. It also runs a **headless playthrough of every room** using the scripted solutions, checks that rooms 1, 3 and 4 can't be solved alone, and plays the whole game from start to escape. It also checks the parts of the rendering that need no GPU (model and door geometry, the Echo and Hunter views, the ending), the baked light (the physics of the bake, its file, that the file matches the rooms, how the shaders read it) and the style rules that keep the title card and the title buttons readable.
 
 ## Debug hooks
 
@@ -205,6 +210,6 @@ It prints `console.table`s and returns the numbers as JSON (also in `window.__ec
 
 ## Credits
 
-The models and textures are made by the scripts in this repo (see Assets and build scripts); the Hunter is modelled from the pictures in `docs/concepts/`.
+The models, textures and baked light are made by the scripts in this repo (see Assets and build scripts); the Hunter is modelled from the pictures in `docs/concepts/`.
 
 The Echo's skeleton and animations are those of the CC0 Animated Men character by [Quaternius](https://quaternius.com/packs/animatedmen.html); the suit on them is this repo's own. CC0 does not require credit; this line is here so the source of the model is clear.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ceilingPanels, corridorLamp } from './CeilingPanels.js';
 import { createGlowUniforms } from './GlowMap.js';
+import { createLightUniforms } from './LabLight.js';
 import { dataTexture as texture } from './ViewParts.js';
 
 /**
@@ -115,6 +116,8 @@ export function createLabUniforms() {
     uLampMirror: { value: 1 },
     /** The coloured light around lasers, plates and nodes. */
     ...createGlowUniforms(),
+    /** The baked light of the ceiling lamps. */
+    ...createLightUniforms(),
   };
 }
 

@@ -3,6 +3,7 @@ import { COLORS } from '../core/config.js';
 import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js';
 import { createLabUniforms } from './LabMap.js';
 import { GLOW_PARS, glowApply, applyGlow } from './GlowMap.js';
+import { LIGHT_PARS, PAINT, PAINT_LOSS, lightApply } from './LabLight.js';
 import { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH, PLATE_GAP, createPlateLook, platePars, plateColor, PLATE_NORMAL } from './WallPlates.js';
 
 export { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH };
@@ -85,6 +86,7 @@ float labSeamAxis(float p, float size, float width) {
 
 const MAP_DECL = `uniform sampler2D uLabMap;
 uniform vec4 uLabXform;
+#define LAB_ROOMS
 uniform vec4 uLabRoom[3];
 uniform vec3 uLabRoomH;
 uniform float uLampGain;
@@ -118,8 +120,33 @@ varying float vLabTop;
 float labSteel = 0.0;`,
   base: `#define LAB_BASE_TRIM
 float labSkirt = 0.0;
-float labRail = 0.0;`,
+float labRail = 0.0;
+varying vec4 vLabBox;
+vec3 labTopAt() {
+  vec2 at = vWNorm.y > 0.5 ? clamp(vWPos.xz, vLabBox.xy, vLabBox.zw) : vWPos.xz;
+  return vec3(at.x, vWPos.y, at.y);
+}`,
 };
+
+/**
+ * Where baked light may be read on a bench top: far enough in that the shade on the floor beside it is not picked up.
+ * A box under 0.9 m across reads at its middle.
+ */
+const BOX_VERTEX = `
+        vLabBox = vec4(-1e5, -1e5, 1e5, 1e5);
+        #ifdef USE_INSTANCING
+        {
+          mat4 labBoxAt = modelMatrix * instanceMatrix;
+          vec2 labReach = max(0.5 * vec2(length(labBoxAt[0].xyz), length(labBoxAt[2].xyz)) - 0.45, 0.0);
+          vLabBox = vec4(labBoxAt[3].xz - labReach, labBoxAt[3].xz + labReach);
+        }
+        #endif`;
+
+/** A painted shade as GLSL: 1 above its `to`, `dark` below its `from`. */
+const paintBand = ({ dark, from, to }) => `mix(${dark.toFixed(3)}, 1.0, smoothstep(${from.toFixed(2)}, ${to.toFixed(2)}, vWPos.y))`;
+/** What the whole of each paint takes off the average, and the share left of it: see paintGain in LabLight. */
+const lost = (part, keep) => `(1.0 - ${PAINT_LOSS[part].toFixed(4)} * ${keep})`;
+const whole = (...parts) => parts.reduce((g, part) => g * (1 - PAINT_LOSS[part]), 1).toFixed(6);
 
 /** Only upright faces at or above the floor: the walls of the pits (below y = 0) carry no trim. */
 const TRIM_COLOR = {
@@ -128,14 +155,17 @@ const TRIM_COLOR = {
           float labFy = max(fwidth(vWPos.y), 1e-4);
           if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
             labSteel = max(labBand(vWPos.y, -1.0, ${SKIRTING.toFixed(2)}, labFy), labBand(vWPos.y, ${RAIL.lo.toFixed(2)}, ${RAIL.hi.toFixed(2)}, labFy));
-            diffuseColor.rgb *= mix(0.79, 1.0, smoothstep(2.44, 2.56, vWPos.y)) * mix(0.7, 1.0, smoothstep(0.0, 0.8, vWPos.y));
+            // The painted shade steps back where baked light does its work, and the wall stays as bright on average.
+            vec4 labKeep = mix(vec4(1.0), uLightPaint, labPaintK);
+            diffuseColor.rgb *= mix(1.0, ${paintBand(PAINT.lower)}, labKeep.x) * mix(1.0, ${paintBand(PAINT.toFloor)}, labKeep.y)
+              * ${whole('lower', 'toFloor', 'cornice')} / (${lost('lower', 'labKeep.x')} * ${lost('toFloor', 'labKeep.y')} * ${lost('cornice', 'labKeep.z')});
             // Shade just under the rail, so the steel seems to stand off the wall.
             diffuseColor.rgb *= 1.0 - uPlateFinish.w * smoothstep(${(RAIL.lo - 0.1).toFixed(2)}, ${RAIL.lo.toFixed(2)}, vWPos.y)
               * (1.0 - smoothstep(${RAIL.lo.toFixed(2)}, ${RAIL.hi.toFixed(2)}, vWPos.y));
             // The cornice where the wall meets the ceiling, with the shade gathered under it. Rooms differ in height,
             // so it hangs from the top of the wall itself (walls lower than a corridor have none).
             if (vLabTop > ${CORNICE_ABOVE.toFixed(2)}) {
-              diffuseColor.rgb *= mix(1.0, 0.86, smoothstep(vLabTop - 0.7, vLabTop - 0.1, vWPos.y));
+              diffuseColor.rgb *= mix(1.0, mix(1.0, ${PAINT.cornice.dark.toFixed(3)}, smoothstep(vLabTop - ${PAINT.cornice.from.toFixed(2)}, vLabTop - ${PAINT.cornice.to.toFixed(2)}, vWPos.y)), labKeep.z);
               labSteel = max(labSteel, labBand(vWPos.y, vLabTop - ${CORNICE.toFixed(2)}, vLabTop + 1.0, labFy));
             }
             diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(WALL_STEEL)}, labSteel);
@@ -146,7 +176,8 @@ const TRIM_COLOR = {
           float labFy = max(fwidth(vWPos.y), 1e-4);
           if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
             labSkirt = labBand(vWPos.y, -1.0, 0.16, labFy);
-            diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.6, vWPos.y));
+            float labKeep = mix(1.0, uLightPaint2.y, labPaintK);
+            diffuseColor.rgb *= mix(1.0, ${paintBand(PAINT.bench)}, labKeep) * ${whole('bench')} / ${lost('bench', 'labKeep')};
             diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(0x2b2f36)}, labSkirt);
           }
         }`,
@@ -168,14 +199,18 @@ const CONTACT_COLOR = {
   floor: `
         if (vWNorm.y > 0.5 && vWPos.y < 0.05) {
           vec4 labM = labMapAt(vWPos.xz);
-          diffuseColor.rgb *= 1.0 - 0.55 * smoothstep(0.02, 0.55, max(labM.r, labM.g));
+          // Beside baked light only part of the soft shade is kept, and the rest is drawn tight: the line where things
+          // meet the floor stays crisp.
+          float labC = max(labM.r, labM.g);
+          float labKeep = mix(1.0, uLightPaint2.x, labPaintK);
+          diffuseColor.rgb *= (1.0 - 0.55 * labKeep * smoothstep(0.02, 0.55, labC)) * (1.0 - 0.55 * (1.0 - labKeep) * smoothstep(0.3, 0.5, labC));
           diffuseColor.rgb *= mix(1.0, 0.66, smoothstep(0.1, 0.45, normalize(cameraPosition - vWPos).y));
         }`,
   upright: `
         if (abs(vWNorm.y) < 0.5 && vWPos.y >= 0.0) {
           vec4 labM = labMapAt(vWPos.xz + normalize(vWNorm).xz * 0.35);
           float labOcc = vWPos.y < 1.2 ? max(labM.r, labM.g) : labM.r;
-          diffuseColor.rgb *= 1.0 - 0.35 * smoothstep(0.08, 0.45, labOcc);
+          diffuseColor.rgb *= 1.0 - 0.35 * mix(1.0, uLightPaint.w, labPaintK) * smoothstep(0.08, 0.45, labOcc);
         }
         // Pits fall into shadow, so the drop reads at once although their faces are the same pale panels.
         if (vWPos.y < -0.01) diffuseColor.rgb *= mix(0.45, 0.08, smoothstep(0.0, 2.5, -vWPos.y));`,
@@ -315,11 +350,17 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     // Walls and ceiling: rough, and lit from all around.
     const matte = contact === 'ceiling' || trim === 'wall' ? '#define LAB_MATTE' : '';
     const glows = !!lab && (contact === 'floor' || contact === 'upright');
-    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
+    // The painted shade asks the light's uniforms how far to step back, so it needs them even without the lab map.
+    const light = lab || trim ? LIGHT_PARS : '';
+    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${light}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
     if (highlight) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', NO_HIGHLIGHT);
     const paint = `${plates ? '' : seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', plates ? WALL_STEEL_SURFACE : TRIM_SURFACE);
     if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
+    if (lab) {
+      const at = trim === 'base' ? 'labTopAt()' : 'vWPos';
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', lightApply(at, 'normalize(vWNorm)'));
+    }
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', PANEL_ROLL_OFF);
     // Before the lamps' reflection, which the tint must not colour.
     if (glows) {
@@ -330,8 +371,8 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     if (lab && contact === 'floor') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', LAMP_REFLECTION);
     if (lab) Object.assign(shader.uniforms, lab);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
-    const varyings = `${PANEL_VARYINGS}${trim === 'wall' ? '\nvarying float vLabTop;' : ''}${glows ? '\nvarying float vLabStatic;' : ''}`;
-    const world = `${PANEL_WORLD}${trim === 'wall' ? CORNICE_VERTEX : ''}${glows ? STATIC_VERTEX : ''}`;
+    const varyings = `${PANEL_VARYINGS}${trim === 'wall' ? '\nvarying float vLabTop;' : ''}${trim === 'base' ? '\nvarying vec4 vLabBox;' : ''}${glows ? '\nvarying float vLabStatic;' : ''}`;
+    const world = `${PANEL_WORLD}${trim === 'wall' ? CORNICE_VERTEX : ''}${trim === 'base' ? BOX_VERTEX : ''}${glows ? STATIC_VERTEX : ''}`;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', varyings).replace('#include <worldpos_vertex>', world);
     if (plates) {
       patchPlates(shader, { maps, look: mat.userData.look, gap: seamWidth, decl, paint });

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
 import { nodeColour } from './EnergyViews.js';
+import { LIGHT_PARS, lightApply } from './LabLight.js';
 import { accentColors, dataTexture } from './ViewParts.js';
 
 /**
@@ -359,12 +360,12 @@ vec3 labGlow(vec3 p, vec3 n, bool mapped) {
  */
 export const glowApply = (position, normal, mapped) => `
         {
-          vec3 labLight = labGlow(${position}, ${normal}, ${mapped});
-          float labHue = max(labLight.r, max(labLight.g, labLight.b));
+          vec3 labShine = labGlow(${position}, ${normal}, ${mapped});
+          float labHue = max(labShine.r, max(labShine.g, labShine.b));
           if (labHue > 0.001) {
-            vec3 labTint = mix(vec3(1.0), labLight / labHue, min(1.0, labHue * uGlowLook.y));
+            vec3 labTint = mix(vec3(1.0), labShine / labHue, min(1.0, labHue * uGlowLook.y));
             outgoingLight = (outgoingLight - totalEmissiveRadiance) * labTint + totalEmissiveRadiance;
-            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.1) * labLight * uGlowLook.x;
+            outgoingLight += mix(diffuseColor.rgb, vec3(1.0), 0.1) * labShine * uGlowLook.x;
           }
         }`;
 
@@ -382,20 +383,23 @@ const WORLD = `#include <worldpos_vertex>
         vGlowPos = (modelMatrix * glowPos).xyz;
         vGlowNorm = normalize(mat3(modelMatrix) * glowNorm);`;
 
+/** The uniforms of the glow and of the baked light (see createLabUniforms). */
+const LIT_UNIFORMS = ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uLightMap', 'uLightXform', 'uLightLook', 'uLightOn', 'uLightPaint', 'uLightPaint2', 'uLabRoom', 'uLabRoomH'];
+
 /**
- * Gives a lit material that is not a panel (kit parts, metals, doors, the Hunter) the glow, with its own world position
- * and normal. Chains after whatever the material already patches. `uniforms`: the lab's.
+ * Gives a lit material that is not a panel (kit parts, metals, doors, the Hunter) the glow and the baked light, with its
+ * own world position and normal. Chains after whatever the material already patches. `uniforms`: the lab's.
  */
 export function applyGlow(material, uniforms) {
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
-    const { uGlowMap, uGlowXform, uGlowLook } = uniforms;
-    Object.assign(shader.uniforms, { uGlowMap, uGlowXform, uGlowLook });
+    for (const name of LIT_UNIFORMS) shader.uniforms[name] = uniforms[name];
     shader.vertexShader = shader.vertexShader.replace('#include <common>', VARYINGS).replace('#include <worldpos_vertex>', WORLD);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `${VARYINGS}\n${GLOW_PARS}`)
+      .replace('#include <common>', `${VARYINGS}\n${GLOW_PARS}\n${LIGHT_PARS}`)
+      .replace('#include <lights_fragment_end>', lightApply('vGlowPos', 'normalize(vGlowNorm)'))
       .replace('#include <opaque_fragment>', `${glowApply('vGlowPos', 'normalize(vGlowNorm)', 'false')}\n        #include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => `${previousKey()}-glow`;

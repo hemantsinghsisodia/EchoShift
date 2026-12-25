@@ -11,6 +11,7 @@ import { createObjectView, createWireView, createNodeConeMaterials } from './Obj
 import { createEnergyMaterials, energyShared } from './EnergyMaterials.js';
 import { applyFloorReflection } from './FloorReflector.js';
 import { setLabRooms } from './LabMap.js';
+import { useLabLight } from './LabLight.js';
 import { GlowMap, applyGlow } from './GlowMap.js';
 import { EchoView } from '../echo/EchoView.js';
 import { buildDecor } from './LabDecor.js';
@@ -385,6 +386,11 @@ export class SceneView {
       [this.mats.block, pack.wall],
     ];
     for (const [mat, set] of bind) useSurfaceMaps(mat, set);
+  }
+
+  /** The baked light has loaded (see LabLight): only uniforms and a texture change. */
+  applyLight(map) {
+    useLabLight(this.mats.lab, map);
   }
 
   /** The kit file has loaded: the puzzle objects take their models from it, and the rooms get their dressing and trim. */

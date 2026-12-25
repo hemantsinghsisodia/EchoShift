@@ -16,6 +16,7 @@ import { TouchControls } from '../ui/TouchControls.js';
 import { loadEchoModel } from '../render/EchoModel.js';
 import { loadHunterModel } from '../render/HunterModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
+import { loadLabLight } from '../render/LabLight.js';
 import { loadLabKit } from '../render/LabDecor.js';
 import { AdaptiveQuality, renderScaleFor, resolveTier } from '../render/Quality.js';
 import { FrameStats, formatPerf } from '../ui/PerfStats.js';
@@ -53,6 +54,9 @@ export class Game {
     this.view = new SceneView(this.sim, this.renderer, quality);
     loadLabSurfaces(quality, this.tier.anisotropy).then((pack) => {
       if (pack) this.view.applySurfaces(pack);
+    });
+    loadLabLight(this.sim.rooms, this.sim.corridors).then((map) => {
+      if (map) this.view.applyLight(map);
     });
     loadLabKit().then((gltf) => {
       if (gltf) this.view.setDecor(gltf, quality);

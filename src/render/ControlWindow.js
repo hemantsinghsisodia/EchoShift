@@ -1,5 +1,4 @@
-import { WALL_THICKNESS } from '../core/config.js';
-import { wallBox, wallPlace } from './WallPlace.js';
+import { wallBox, wallOpening, wallPlace } from './WallPlace.js';
 
 /**
  * The observation window a room has when its config gives `decor.window: { wall, at, y }`: its sizes, the box its frame
@@ -30,10 +29,7 @@ export function windowBox(room) {
 
 /** The hole through the wall's whole thickness, `{ min, max }` in world metres like the walls. Null without one. */
 export function windowOpening(room) {
-  if (!spec(room)) return null;
-  const { min, max } = wallBox(room, spec(room), WINDOW.width / 2, WINDOW.height / 2, -WALL_THICKNESS);
-  const { x, z } = room.origin;
-  return { min: [min[0] + x, min[1], min[2] + z], max: [max[0] + x, max[1], max[2] + z] };
+  return spec(room) ? wallOpening(room, spec(room), WINDOW.width, WINDOW.height) : null;
 }
 
 /**

@@ -2144,6 +2144,181 @@ def control_plan_state(g):
     panel(g, 'state', 0, 0, 1.9, 1.05, 0)
 
 
+# ---- hunter dock ------------------------------------------------------------------------------------------------------
+# Room 6's Hunter dock (HunterDockView): two bays behind glass, one for a sleeping Hunter and one it has left. Origin at
+# the middle of the opening, on the wall's face, +z into the room, x to the right as the room sees it. The numbers are
+# DOCK's and BAY's in src/render/HunterDock.js; the bay at +x is the sleeper's.
+
+DOCK_HW, DOCK_HH = 1.45, 0.97  # half of DOCK.width and height
+DOCK_REACH = 0.13  # DOCK.frame
+DOCK_LINING = 0.05  # DOCK.lining
+DOCK_MULLION = 0.12  # DOCK.mullion
+BAY_X, BAY_HW, BAY_HH = 0.76, 0.64, 1.04  # BAY.x, half and tall
+BAY_BACK, BAY_AXIS = -1.05, -0.62  # BAY.back and axis
+BAY_CORE = 0.06  # BAY.core: the height of the sleeper's core over the middle
+# The clamp pads' inner radius round the axis: about 3 cm past the widest the sleeper gets beside its core.
+PAD_RADIUS = 0.262
+
+
+@part('dock_frame')
+def dock_frame(g):
+    inner = DOCK_HH - DOCK_LINING
+    sides = (-1, 1)
+    prism(g, 'metal', octagon(DOCK_HW + DOCK_REACH, DOCK_HH + DOCK_REACH, 0.09), 'z', 0, WINDOW_FACE, bevel=0.018,
+          holes=[rect(BAY_HW, inner, s * BAY_X) for s in sides], skip={'cap0'})
+    for s in sides:
+        # Each hole's lining, right through the wall: four faces looking into the opening.
+        x0, x1 = sorted((s * DOCK_MULLION, s * (DOCK_HW - DOCK_LINING)))
+        for y, up in ((-inner, 1), (inner, -1)):
+            quad(g, 'metal', (x0, y, WINDOW_BACK), (x1, y, WINDOW_BACK), (x1, y, 0), (x0, y, 0), (0, up, 0))
+        for x, way in ((x0, 1), (x1, -1)):
+            quad(g, 'metal', (x, -inner, WINDOW_BACK), (x, inner, WINDOW_BACK), (x, inner, 0), (x, -inner, 0), (way, 0, 0))
+        # A steel bead round the pane, which hangs at z = -0.12.
+        prism(g, 'steel', rect(BAY_HW, inner, s * BAY_X), 'z', -0.128, -0.092, bevel=0,
+              holes=[rect(BAY_HW - 0.018, inner - 0.018, s * BAY_X)], skip={'cap0', 's0', 's1', 's2', 's3'})
+    for x in (-(DOCK_HW + 0.058), DOCK_HW + 0.058):
+        for y in (-(DOCK_HH + 0.058), DOCK_HH + 0.058):
+            bolt(g, (x, y, WINDOW_FACE), 'z', r=0.03, h=0.016)
+    # A slim lip under the glass.
+    box(g, 'steel', -DOCK_HW, DOCK_HW, -DOCK_HH - 0.012, -DOCK_HH + 0.022, WINDOW_FACE, 0.078, bevel=0.007, skip={'-z'})
+
+
+SEGMENTS = {'0': 'abcdef', '1': 'bc', '2': 'abged'}
+
+
+def digits(g, text, x, y, z, w=0.056, h=0.1, t=0.012, gap=0.024):
+    """Lit seven-segment figures on a face that looks forward, from (x, y) at their bottom left."""
+    spots = {'a': (0, h - t, w, h), 'b': (w - t, h / 2, w, h), 'c': (w - t, 0, w, h / 2), 'd': (0, 0, w, t),
+             'e': (0, 0, t, h / 2), 'f': (0, h / 2, t, h), 'g': (0, (h - t) / 2, w, (h + t) / 2)}
+    for k, figure in enumerate(text):
+        left = x + k * (w + gap)
+        for name in SEGMENTS[figure]:
+            x0, y0, x1, y1 = spots[name]
+            panel(g, 'state', left + (x0 + x1) / 2, y + (y0 + y1) / 2, x1 - x0, y1 - y0, z)
+
+
+def dock_walls(g, cx):
+    """A bay's back, sides, floor and ceiling, seen from inside only: pale panels with a few thin steel joints."""
+    def panelled(i, j):
+        return 'steel' if i % 2 or j % 2 else 'paint'
+
+    x0, x1 = cx - BAY_HW, cx + BAY_HW
+    rows = joints(-BAY_HH, BAY_HH, (-0.55,), 0.012)
+    tiled(g, lambda u, v: (u, v, BAY_BACK), (0, 0, 1), joints(x0, x1, (cx - 0.36, cx + 0.36), 0.012), rows, panelled)
+    for x, way in ((x0, 1), (x1, -1)):
+        tiled(g, lambda u, v, x=x: (x, v, u), (way, 0, 0), joints(BAY_BACK, WINDOW_BACK, (-0.78,), 0.012), rows, panelled)
+    for y, up in ((-BAY_HH, 1), (BAY_HH, -1)):
+        quad(g, 'paint', (x0, y, BAY_BACK), (x1, y, BAY_BACK), (x1, y, WINDOW_BACK), (x0, y, WINDOW_BACK), (0, up, 0))
+
+
+def dock_lights(g, cx):
+    """A slim bar in each front corner, lit toward the bay, and the ring on the back wall round the line of the core."""
+    for s in (-1, 1):
+        x0, x1 = sorted((cx + s * 0.585, cx + s * 0.612))
+        inward = x0 if s > 0 else x1
+        y0, y1, z0, z1 = -0.82, 0.74, -0.5, -0.435
+        quad(g, 'emissive', (inward, y0, z0), (inward, y0, z1), (inward, y1, z1), (inward, y1, z0), (-s, 0, 0))
+        quad(g, 'emissive', (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (0, 0, -1))
+        quad(g, 'metal', (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, 1))
+    lathe(g, 'emissive', [(0.45, 0), (0.41, 0)], 24, (cx, BAY_CORE, BAY_BACK + 0.004), 'z')
+
+
+def dock_pedestal(g, cx):
+    """The stand on the floor, with the cup the tail's tip hangs into."""
+    at = (cx, -BAY_HH, BAY_AXIS)
+    lathe(g, 'metal', [(0.155, 0), (0.085, 0.14)], 8, at, 'y')
+    lathe(g, 'steel', [(0.085, 0.14), (0.125, 0.2), (0.125, 0.236), (0.095, 0.236), (0.085, 0.14), (0, 0.14)], 8, at, 'y',
+          smooth=20)
+
+
+def dock_collar(g, cx, opened):
+    """The ring round the top tip, on its stem from the ceiling; opened, its two halves stand apart."""
+    y = 0.62
+    section = [(0.112, 0), (0.142, 0), (0.142, 0.075), (0.112, 0.075)]
+    tube(g, 'steel', [(cx, y + 0.07, BAY_AXIS), (cx, BAY_HH, BAY_AXIS)], 0.03, 6, caps=False)
+    # arc() sweeps in the XY plane: turned flat, its cross-section's second number is the height.
+    flat = Matrix.Rotation(-math.pi / 2, 4, 'X')
+    if not opened:
+        with g.frame(Matrix.Translation((cx, y, BAY_AXIS)) @ flat):
+            arc(g, 'metal', section, 0, 360, 9, smooth=45, caps=False)
+        lathe(g, 'steel', [(0, 0.074), (0.112, 0.074)], 9, (cx, y, BAY_AXIS), 'y')
+        return
+    for s, a0 in ((1, -90), (-1, 90)):
+        with g.frame(Matrix.Translation((cx + s * 0.075, y, BAY_AXIS)) @ flat):
+            arc(g, 'metal', section, a0, a0 + 180, 4, smooth=50)
+    box(g, 'steel', cx - 0.2, cx + 0.2, y + 0.075, y + 0.093, BAY_AXIS - 0.022, BAY_AXIS + 0.022, bevel=0)
+
+
+def dock_arm(g, cx, s, opened):
+    """
+    A C-shaped clamp arm from the back wall on side `s` (-1 left, 1 right): shut, its pad curves round the sleeper beside
+    the core; opened, it is swung out and up.
+    """
+    root = (cx + s * 0.48, BAY_CORE, BAY_BACK)
+    reach = BAY_AXIS - BAY_BACK
+    x, y, z = root
+    box(g, 'metal', x - 0.06, x + 0.06, y - 0.08, y + 0.08, z, z + 0.04, bevel=0, skip={'-z'})
+    swing = Matrix.Translation(root)
+    if opened:
+        swing = swing @ Matrix.Rotation(math.radians(s * 9), 4, 'Y') @ Matrix.Rotation(math.radians(-40), 4, 'X')
+    with g.frame(swing):
+        # Root-local: the axis it closes on stands 0.48 inward and `reach` out.
+        if opened:
+            path = [(0, 0, 0.03), (0, 0, 0.28), (-s * 0.015, 0, 0.39), (-s * 0.08, 0, reach + 0.02)]
+        else:
+            path = [(0, 0, 0.03), (0, 0, 0.3), (-s * 0.07, 0, reach - 0.012), (-s * 0.19, 0, reach)]
+        tube(g, 'steel', path, 0.028, 5)
+        stud(g, (0, 0, path[1][2] + 0.027), 'z', r=0.024, h=0.016)
+        centre = -s * 0.48 + (s * 0.14 if opened else 0)
+        with g.frame(Matrix.Translation((centre, 0, reach)) @ Matrix.Rotation(-math.pi / 2, 4, 'X')):
+            mid = 0 if s > 0 else 180
+            outer = PAD_RADIUS + 0.038
+            arc(g, 'metal', [(PAD_RADIUS, -0.085), (outer, -0.085), (outer, 0.085), (PAD_RADIUS, 0.085)], mid - 24,
+                mid + 24, 3, smooth=30)
+
+
+def dock_cables(g, cx):
+    """What the one now on patrol left hanging from its collar, cut loose."""
+    z = BAY_AXIS
+    for path in (
+            [(cx - 0.14, 0.64, z + 0.03), (cx - 0.185, 0.42, z + 0.06), (cx - 0.17, 0.2, z + 0.08),
+             (cx - 0.11, 0.07, z + 0.08), (cx - 0.075, -0.05, z + 0.06)],
+            [(cx + 0.14, 0.64, z - 0.04), (cx + 0.15, 0.3, z - 0.02), (cx + 0.165, -0.06, z),
+             (cx + 0.21, -0.28, z + 0.02), (cx + 0.29, -0.35, z + 0.04)],
+            [(cx - 0.01, 0.7, z - 0.07), (cx - 0.035, 0.2, z - 0.09), (cx - 0.055, -0.24, z - 0.08),
+             (cx - 0.035, -0.5, z - 0.05), (cx + 0.02, -0.585, z - 0.01)]):
+        tube(g, 'metal', path, 0.014, 4, caps=False)
+        # Its torn end.
+        end, before = Vector(path[-1]), Vector(path[-2])
+        tube(g, 'orange', [end, end + (end - before).normalized() * 0.04], 0.018, 4)
+
+
+@part('dock_shell')
+def dock_shell(g):
+    for side, number in ((-1, '01'), (1, '02')):
+        cx, opened = side * BAY_X, side < 0
+        dock_walls(g, cx)
+        dock_lights(g, cx)
+        dock_pedestal(g, cx)
+        dock_collar(g, cx, opened)
+        for s in (-1, 1):
+            dock_arm(g, cx, s, opened)
+        if opened:
+            dock_cables(g, cx)
+
+        # The header inside the top: its lamp and the bay's number.
+        z = -0.45
+        x0, x1 = cx - BAY_HW, cx + BAY_HW
+        quad(g, 'metal', (x0, 0.76, z), (x1, 0.76, z), (x1, BAY_HH, z), (x0, BAY_HH, z), (0, 0, 1))
+        quad(g, 'steel', (x0, 0.76, z - 0.05), (x1, 0.76, z - 0.05), (x1, 0.76, z), (x0, 0.76, z), (0, -1, 0))
+        a, b, low, high, cut = cx - 0.155, cx - 0.055, 0.828, 0.864, 0.018
+        for corner, edge in ((low, ((a + cut, low), (b - cut, low))), (high, ((b - cut, high), (a + cut, high)))):
+            mid = (low + high) / 2
+            ends = ((a, mid), (b, mid)) if corner == low else ((b, mid), (a, mid))
+            quad(g, 'state', (*ends[0], z + 0.004), (*edge[0], z + 0.004), (*edge[1], z + 0.004), (*ends[1], z + 0.004), (0, 0, 1))
+        digits(g, number, cx - 0.015, 0.796, z + 0.004)
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2303,10 +2478,12 @@ def check_budgets(tris):
         ('control_room', tris['control_room'], 2400),
         ('control_chair', tris['control_chair'], 450),
         ('control_plan_state', tris['control_plan_state'], 4),
+        ('dock_frame', tris['dock_frame'], 320),
+        ('dock_shell', tris['dock_shell'], 1150),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_')
+               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -2404,9 +2581,11 @@ def assemblies():
     # Room 1's window with all that is behind it, the chair turned aside as the game has it.
     window = [('window_frame', {}), ('control_room', {}), ('control_chair', {'spin': math.radians(-35)}),
               ('control_plan_state', {})]
+    dock = [('dock_frame', {}), ('dock_shell', {})]
     objects = [(door, -28, 14), (plate, 18, 32), (switch, 30, 30), (low, -30, 22), (node, 0, 14), (button, 30, 30),
                (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30), (reactor, 30, 6),
-               (clock, 24, 10), (window, 0, 0), (window, 26, 6)]
+               (clock, 24, 10), (window, 0, 0), (window, 26, 6),
+               (dock, 0, 0), (dock, 26, 8)]
 
     def single(name, az=30, el=20, extra=None, **kw):
         return ([(name, kw)] + (extra or []), az, el)
@@ -2426,7 +2605,7 @@ def assemblies():
           ('laser_post_low', {'offset': (0.45, 0, 0), 'yaw': math.pi}),
           ('laser_lens_state', {'offset': (0.45, 0, 0), 'yaw': math.pi})], 18, 20),
         ([('door_leaf', {})], 24, 8),
-        single('window_frame', 24, 10), single('control_chair', 36, 16),
+        single('window_frame', 24, 10), single('control_chair', 36, 16), single('dock_frame', 24, 10),
     ]
     return objects, props
 
@@ -2435,66 +2614,146 @@ def assemblies():
 # the opening. The plate stands 2.3 m from the wall, level with that middle.
 WINDOW_EYES = (('window_plate', (0, -1.45, 2.3), (0, -0.35, -0.6)), ('window_aside', (-2.5, -1.45, 3.4), (0, -0.45, -1.2)),
                ('window_far', (0, -1.45, 8.0), (0, -0.2, -1.0)))
+# The same for the dock, whose middle is 0.3 m under the eye: facing it, along the wall, and close to each bay.
+DOCK_EYES = (('dock_front', (0, 0.3, 2.7), (0, -0.1, -0.5)), ('dock_aside', (-3.0, 0.3, 2.0), (-0.2, -0.2, -0.5)),
+             ('dock_entrance', (3.2, 0.3, 2.6), (0.1, -0.2, -0.5)), ('dock_asleep', (0.55, 0.3, 1.15), (0.76, -0.12, -0.62)),
+             ('dock_empty', (-0.55, 0.3, 1.15), (-0.76, -0.12, -0.62)), ('dock_far', (1.0, 0.3, 7.5), (0, -0.2, -0.5)))
 
 
-def window_views(out_dir, parts):
+def opening_views(out_dir, hw, hh, low, high, lamps, items, eyes):
     """
-    The window as a player sees it, in perspective, through a stand-in for room 1's wall. The game lights the control room
-    in its own shader, so two lamps stand in for that here: the screens' blue and the desk lamp's warm.
+    Something in a hole in a wall as a player sees it, in perspective: a stand-in wall from `low` to `high` with a hole
+    `hw` by `hh` to each side of the middle, the parts in `items` behind it, and area lamps in place of the light the
+    game's own shader gives what is behind. `items` are objects placed already.
     """
     scene = bpy.context.scene
-    # scene.objects, not the top collection: the sheets' floor plane lives in a child one and would hide the window's top.
+    # scene.objects, not the top collection: the sheets' floor plane lives in a child one and would hide the top.
     for obj in scene.objects:
-        obj.hide_render = obj.type in ('MESH', 'LIGHT')
+        if obj not in items:
+            obj.hide_render = obj.type in ('MESH', 'LIGHT')
     scene.render.resolution_x, scene.render.resolution_y = 960, 540
     scene.render.film_transparent = False
 
     wall = bpy.data.materials.new('Preview_Wall')
     wall.use_nodes = True
     wall.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (0.62, 0.6, 0.56, 1)
-    outer_x, low, high = 7.0, -3.05, 1.95
+    outer_x = 7.0
     points, faces = [], []
-    for x0, x1, y0, y1 in ((-outer_x, -WINDOW_HW, low, high), (WINDOW_HW, outer_x, low, high),
-                           (-WINDOW_HW, WINDOW_HW, low, -WINDOW_HH), (-WINDOW_HW, WINDOW_HW, WINDOW_HH, high)):
+    for x0, x1, y0, y1 in ((-outer_x, -hw, low, high), (hw, outer_x, low, high), (-hw, hw, low, -hh), (-hw, hw, hh, high)):
         faces.append(range(len(points), len(points) + 4))
         points += [blender(V(x, y, -0.001)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
     mesh = bpy.data.meshes.new('preview_wall')
     mesh.from_pydata(points, [], faces)
     mesh.materials.append(wall)
-    scene.collection.objects.link(bpy.data.objects.new('preview_wall', mesh))
+    stand_in = bpy.data.objects.new('preview_wall', mesh)
+    scene.collection.objects.link(stand_in)
 
     # The room's own sun, on the wall and the frame; what is behind the wall it cannot reach.
-    sun('window_key', 2.2, (1.0, 0.94, 0.86), (-0.4, 0.5, 0.75), 30)
-    for name, colour, power, at, size in (('screens', (0.3, 0.55, 1.0), 14, (0, 0.6, -2.9), 1.6),
-                                          ('lamp', (1.0, 0.6, 0.25), 3, (0.66, -0.76, -0.66), 0.08)):
+    extras = [stand_in, sun('preview_key', 2.2, (1.0, 0.94, 0.86), (-0.4, 0.5, 0.75), 30)]
+    for name, colour, power, at, size, facing in lamps:
         light = bpy.data.lights.new(name, 'AREA')
         light.color, light.energy, light.size = colour, power, size
         obj = bpy.data.objects.new(name, light)
         obj.location = blender(Vector(at))
-        if name == 'screens':
-            obj.rotation_euler = (-blender(V(0, 0, 1))).to_track_quat('Z', 'Y').to_euler()
+        if facing:
+            obj.rotation_euler = (-blender(Vector(facing))).to_track_quat('Z', 'Y').to_euler()
         scene.collection.objects.link(obj)
+        extras.append(obj)
 
-    for name, turn in (('window_frame', 0), ('control_room', 0), ('control_chair', -35), ('control_plan_state', 0)):
-        source = parts[name]
-        copy = source.copy()
-        scene.collection.objects.link(copy)
-        anchor = source.location
-        copy.matrix_world = game_matrix(at=(anchor.x, anchor.z, -anchor.y), spin=math.radians(turn))
-        copy.hide_render = False
-
-    camera = bpy.data.objects.new('window_cam', bpy.data.cameras.new('window_cam'))
+    camera = bpy.data.objects.new('preview_cam', bpy.data.cameras.new('preview_cam'))
     camera.data.type = 'PERSP'
     camera.data.sensor_fit = 'VERTICAL'
     camera.data.angle_y = math.radians(75)  # the game's field of view
     scene.collection.objects.link(camera)
     scene.camera = camera
-    for name, eye, target in WINDOW_EYES:
+    for name, eye, target in eyes:
         camera.location = blender(Vector(eye))
         camera.rotation_euler = (blender(Vector(target)) - blender(Vector(eye))).to_track_quat('-Z', 'Y').to_euler()
         scene.render.filepath = str(out_dir / f'{name}.png')
         bpy.ops.render.render(write_still=True)
         print(f'preview: {scene.render.filepath}')
+    for obj in (*extras, camera, *items):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def behind_wall(source, spin=0.0):
+    """A copy of a built part where the game hangs it."""
+    copy = source.copy()
+    bpy.context.scene.collection.objects.link(copy)
+    anchor = source.location
+    copy.matrix_world = game_matrix(at=(anchor.x, anchor.z, -anchor.y), spin=math.radians(spin))
+    copy.hide_render = False
+    return copy
+
+
+def window_views(out_dir, parts):
+    """The window from room 1. The screens' blue and the desk lamp's warm stand in for the control room's light."""
+    items = [behind_wall(parts[name], turn) for name, turn in
+             (('window_frame', 0), ('control_room', 0), ('control_chair', -35), ('control_plan_state', 0))]
+    lamps = (('screens', (0.3, 0.55, 1.0), 14, (0, 0.6, -2.9), 1.6, (0, 0, 1)),
+             ('lamp', (1.0, 0.6, 0.25), 3, (0.66, -0.76, -0.66), 0.08, None))
+    opening_views(out_dir, WINDOW_HW, WINDOW_HH, -3.05, 1.95, lamps, items, WINDOW_EYES)
+
+
+def glow_material(name, colour, strength):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
+    bsdf.inputs['Emission Color'].default_value = (*colour, 1)
+    bsdf.inputs['Emission Strength'].default_value = strength
+    return mat
+
+
+def dock_views(out_dir, parts):
+    """
+    The Hunter dock from room 6, its two bays lit as differently as the game has them, with the Hunter's own model hung
+    in the sleeper's (all dark: its glow and rim are the game's).
+    """
+    shell = behind_wall(parts['dock_shell'])
+    shell.data = shell.data.copy()
+    names = [m.name for m in shell.data.materials]
+    lit = {'Kit_Emissive': (((0.7, 0.85, 1.0), 1.6), ((0.55, 0.5, 0.4), 0.35)),
+           'Kit_State': (((0.3, 0.6, 1.0), 1.2), ((1.0, 0.55, 0.05), 1.3))}
+    for name, both in lit.items():
+        for side, (colour, strength) in zip(('asleep', 'empty'), both):
+            shell.data.materials.append(glow_material(f'{name}_{side}', colour, strength))
+    for polygon in shell.data.polygons:
+        name = names[polygon.material_index] if polygon.material_index < len(names) else None
+        if name in lit:
+            side = 0 if polygon.center.x > 0 else 1
+            polygon.material_index = len(names) + 2 * list(lit).index(name) + side
+    items = [behind_wall(parts['dock_frame']), shell]
+
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(ROOT / 'public' / 'models' / 'hunter.glb'))
+    hunter = [o for o in bpy.data.objects if o not in before]
+    dark = bpy.data.materials.new('Preview_Hunter')
+    dark.use_nodes = True
+    bsdf = dark.node_tree.nodes.get('Principled BSDF')
+    bsdf.inputs['Base Color'].default_value = (0.035, 0.035, 0.04, 1)
+    bsdf.inputs['Metallic'].default_value = 0.6
+    bsdf.inputs['Roughness'].default_value = 0.4
+    hang = bpy.data.objects.new('preview_hang', None)
+    bpy.context.scene.collection.objects.link(hang)
+    # Its feet 1.17 m under the core, facing the room.
+    hang.location = blender(V(BAY_X, BAY_CORE - 1.17, BAY_AXIS))
+    hang.rotation_euler = (0, 0, math.pi)
+    for obj in hunter:
+        if obj.type == 'MESH':
+            obj.data.materials.clear()
+            obj.data.materials.append(dark)
+        if obj.parent is None:
+            obj.parent = hang
+    items += [hang, *hunter]
+
+    lamps = []
+    for side, colour, power in ((1, (0.82, 0.89, 1.0), 9.0), (-1, (1.0, 0.93, 0.82), 4.5)):
+        cx = side * BAY_X
+        lamps += [(f'dock_front_{side}', colour, power * 0.55, (cx, 0.3, -0.47), 0.7, (0, -0.2, -1)),
+                  (f'dock_ring_{side}', colour, power * (0.45 if side > 0 else 0.1), (cx, 0.06, -0.93), 0.6, (0, 0, 1)),
+                  (f'dock_top_{side}', colour, power * 0.3, (cx, 0.7, -0.7), 0.5, None)]
+    opening_views(out_dir, DOCK_HW, DOCK_HH, -1.3, 2.6, lamps, items, DOCK_EYES)
 
 
 def fittings():
@@ -2533,6 +2792,7 @@ def sun(name, energy, colour, toward, angle):
     obj = bpy.data.objects.new(name, light)
     obj.rotation_euler = (-blender(Vector(toward))).to_track_quat('-Z', 'Y').to_euler()
     bpy.context.scene.collection.objects.link(obj)
+    return obj
 
 
 def render_previews(out_dir, parts, sheets=None):
@@ -2646,6 +2906,7 @@ def main():
     if preview:
         render_previews(preview, parts)
         window_views(preview, parts)
+        dock_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

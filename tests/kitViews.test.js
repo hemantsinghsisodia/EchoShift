@@ -499,8 +499,9 @@ describe('swapping in the kit during play', () => {
     expect(stateShown(door.view)).toBe(ctx.mats.green);
     expect(door.view.left.position.x).toBeLessThan(-door.width * 0.6);
     expect(node.view.core.material.uniforms.uColor.value.getHex()).toBe(COLORS.green);
-    // The kit's reflections and the reactor's follow the lab's power.
-    expect(bound).toHaveLength(2);
+    // The kit's reflections, the reactor's and those on the Hunter asleep in room 6 follow the lab's power.
+    expect(bound).toHaveLength(3);
+    expect(view.views[5].map((v) => v.material)).toContain(bound[2]);
     const reactor = run.rooms[7].byId.reactor.view;
     expect(reactor.material).toBe(bound[1]);
     expect(reactor.rings[0].ring.castShadow).toBe(true);

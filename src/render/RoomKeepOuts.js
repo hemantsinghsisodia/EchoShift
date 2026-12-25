@@ -1,6 +1,7 @@
 import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
 import { clockBox } from './ClockView.js';
 import { windowBox } from './ControlWindow.js';
+import { dockBox } from './HunterDock.js';
 import { DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -18,8 +19,9 @@ export function signAt({ cfg, kind, h }) {
 }
 
 /**
- * Doors, the sign, the clock, the window, puzzle objects and pits, as boxes `{ min, max }` in world metres. A pit's is
- * marked `only: 'skirt'`, as the wall above it carries on. The window's is `snug`: the rail it cuts butts on its frame.
+ * Doors, the sign, the clock, the window or dock, puzzle objects and pits, as boxes `{ min, max }` in world metres. A
+ * pit's is marked `only: 'skirt'`, as the wall above it carries on. A window's or a dock's is `snug`: a rail it cuts
+ * butts on its frame.
  */
 export function fixedKeepOuts(room) {
   const { cfg, origin } = room;
@@ -36,7 +38,7 @@ export function fixedKeepOuts(room) {
   add(sign.x - 1.2, sign.y - 0.3, -hd + 0.2, sign.x + 1.2, sign.y + 0.3, -hd + 0.25);
   const clock = clockBox(room);
   if (clock) add(...clock.min, ...clock.max);
-  const glazed = windowBox(room);
+  const glazed = windowBox(room) ?? dockBox(room);
   if (glazed) {
     add(...glazed.min, ...glazed.max);
     out.at(-1).snug = true;

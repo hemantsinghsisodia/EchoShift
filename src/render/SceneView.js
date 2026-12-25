@@ -21,6 +21,7 @@ import { createKitMaterial, createPropKit } from './PropKit.js';
 import { createReactorMaterial } from './ReactorView.js';
 import { CLOCK_PARTS, ClockView } from './ClockView.js';
 import { ControlRoomView, WINDOW_PARTS } from './ControlRoomView.js';
+import { HunterDockView, DOCK_PARTS } from './HunterDockView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -305,6 +306,15 @@ export class SceneView {
         this.roomGroups[i].add(control.group);
         this.views[i].push(control);
       }
+      // And a Hunter dock, the same way. The one asleep in it is bound and lit as the patrolling one is, so that the
+      // two share one shader program.
+      if (room.cfg.decor?.dock && DOCK_PARTS.every((name) => kit.has(name))) {
+        const dock = new HunterDockView(this.sim, room, ctx, this.lab.plugs?.[i]);
+        this.renderer.labEnv.bind([dock.material]);
+        applyGlow(dock.material, ctx.mats.lab);
+        this.roomGroups[i].add(dock.group);
+        this.views[i].push(dock);
+      }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);
   }
@@ -371,7 +381,8 @@ export class SceneView {
     const simDt = Math.min(0.25, Math.max(0, simTime - (this.simTime ?? simTime)));
     this.simTime = simTime;
     for (let i = Math.max(0, cur - 1); i <= Math.min(this.views.length - 1, cur + 1); i++) {
-      for (const v of this.views[i]) v.update(time, alpha, dt);
+      // A `simTimed` view lives by the simulation's clock, so that a paused game leaves it still.
+      for (const v of this.views[i]) v.update(time, alpha, v.simTimed ? simDt : dt);
       // A Hunter the simulation is not stepping (another room's, or while the player dies) has no step to be part way through.
       const stepped = i === this.sim.room.index && this.sim.state !== 'dying';
       this.hunterViews[i]?.update(time, stepped ? alpha : 1, simDt);

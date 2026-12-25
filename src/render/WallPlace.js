@@ -1,8 +1,8 @@
 import { WALL_THICKNESS } from '../core/config.js';
 
 /**
- * Where a room's feature hangs on one of its walls (the clock, the control room's window). Its config names it as
- * `{ wall, at, y }`: `at` runs along the wall, `y` is the middle's height, both room-local.
+ * Where a room's feature hangs on one of its walls (the clock, the control room's window, the Hunter dock). Its config
+ * names it as `{ wall, at, y }`: `at` runs along the wall, `y` is the middle's height, both room-local.
  */
 
 /** For each wall, the way its face looks into the room, [x, z]. A feature's `at` runs along the other axis. */
@@ -30,4 +30,14 @@ export function wallBox(room, spec, halfAlong, halfUp, depth) {
   const half = [nx ? 0 : halfAlong, halfUp, nz ? 0 : halfAlong];
   const out = [nx * depth, 0, nz * depth];
   return { min: middle.map((v, i) => v - half[i] + Math.min(0, out[i])), max: middle.map((v, i) => v + half[i] + Math.max(0, out[i])) };
+}
+
+/**
+ * The hole a feature `width` along the wall and `height` up makes through the wall's whole thickness, `{ min, max }` in
+ * world metres like the walls.
+ */
+export function wallOpening(room, spec, width, height) {
+  const { min, max } = wallBox(room, spec, width / 2, height / 2, -WALL_THICKNESS);
+  const { x, z } = room.origin;
+  return { min: [min[0] + x, min[1], min[2] + z], max: [max[0] + x, max[1], max[2] + z] };
 }

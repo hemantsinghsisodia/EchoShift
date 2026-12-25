@@ -11,6 +11,7 @@ import { labAreas } from './RoomTrim.js';
 import { contactBoxes } from './LabDecor.js';
 import { COOLANT_Y, createCoolantMaterial } from './Coolant.js';
 import { splitWall, windowOpening } from './ControlWindow.js';
+import { dockOpening } from './HunterDock.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -121,8 +122,8 @@ export function buildLabGeometry(sim, mats, geos) {
     const info = { room, lights: [], cones: [], signs: [], hasGlass: room.geometry.glass.length > 0 };
 
     for (const b of room.geometry.floors) floors.addBox(b);
-    // A window is a hole in what is drawn alone: the wall a player meets is the whole one.
-    const opening = windowOpening(room);
+    // A window or a Hunter dock is a hole in what is drawn alone: the wall a player meets is the whole one.
+    const opening = windowOpening(room) ?? dockOpening(room);
     const plug = new InstanceBatch();
     for (const b of room.geometry.walls) {
       const pieces = splitWall(b, opening);

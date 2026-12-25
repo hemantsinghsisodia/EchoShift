@@ -4,6 +4,7 @@ import { ceilingPanels } from './CeilingPanels.js';
 import { conduitBoxes, fixedArea, signAt, DOOR_HEIGHT } from './RoomKeepOuts.js';
 import { clockBox } from './ClockView.js';
 import { windowBox } from './ControlWindow.js';
+import { dockBox } from './HunterDock.js';
 import { PLAYER, WALL_THICKNESS, DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -141,8 +142,8 @@ function objectZones(cfg) {
 
 /** The wall clock's box (see ClockView), in a room that has one. */
 const clockZone = (room) => [clockBox(room)].filter(Boolean);
-/** The control room's window: on its wall already, but only where it is, not up to the ceiling. */
-const windowZone = (room) => [windowBox(room)].filter(Boolean);
+/** The control room's window or the Hunter dock: on its wall already, but only where it is, not up to the ceiling. */
+const glazedZone = (room) => [windowBox(room), dockBox(room)].filter(Boolean);
 
 /** Everything a piece against a wall keeps out of, room-local. */
 function keepZones(room) {
@@ -342,7 +343,7 @@ export function planFittings(room, catalog, rng, { density = 1 } = {}) {
   const everyGroup = [...new Set([...names, ...(escape ? [] : theme.main), 'cabinet'])];
   bays.forEach((bay, i) => (bay.usable = everyGroup.some((name) => spot(name, bay, orders[i]) !== null)));
   // Taken only now, like a group that went in first: the bays stay as usable as before, so nothing else in the room moves.
-  taken.push(...windowZone(room));
+  taken.push(...glazedZone(room));
   const usable = bays.map((_, i) => i).filter((i) => bays[i].usable);
   const target = escape ? Math.min(2, usable.length) : Math.min(MAX_GROUPS, Math.round(usable.length * FILL_SHARE));
 
@@ -462,7 +463,7 @@ function runChains(room, planes, solids, theme, rng) {
   const h = room.h;
   const sign = signAt(room);
   const signed = box(sign.x - 1.35, sign.y - 0.42, -hd, sign.x + 1.35, sign.y + 0.42, -hd + 0.6);
-  const spansOf = (plane) => clearSpans(room, plane, h - RUN_BAND[0], h - RUN_BAND[1], 0.3, [...solids, signed, ...clockZone(room), ...windowZone(room), ...objectZones(room.cfg)]).filter(([a, b]) => b - a >= RUN_MIN);
+  const spansOf = (plane) => clearSpans(room, plane, h - RUN_BAND[0], h - RUN_BAND[1], 0.3, [...solids, signed, ...clockZone(room), ...glazedZone(room), ...objectZones(room.cfg)]).filter(([a, b]) => b - a >= RUN_MIN);
 
   const sides = planes
     .filter((p) => p.n[0] && Math.abs(Math.abs(p.at) - hw) < 1e-6)

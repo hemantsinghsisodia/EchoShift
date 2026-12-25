@@ -58,16 +58,20 @@ const LIGHT = {
   bulb: [2.7, 1.5, 0.6],
 };
 
-const float = (x) => x.toFixed(4);
-const vec = (v) => `vec${v.length}(${v.map(float).join(', ')})`;
+export const float = (x) => x.toFixed(4);
+export const vec = (v) => `vec${v.length}(${v.map(float).join(', ')})`;
 
-const INTERIOR_VERTEX = /* glsl */ `
+/*
+ * For a kit part that works out its own light: each vertex's place and normal in some space of its own, which the
+ * uniform named `to` takes it to from the world. The Hunter dock's bays use it too.
+ */
+export const insideVertex = (to) => /* glsl */ `
 attribute float aKind;
 attribute float aShade;
 attribute vec3 aMotion;
 uniform float uTime;
 uniform float uPower;
-uniform mat4 uToWindow;
+uniform mat4 ${to};
 varying float vKind;
 varying float vShade;
 varying float vLevel;
@@ -78,7 +82,7 @@ void main() {
   vKind = aKind;
   vShade = aShade;
   vec3 transformed = position;${kitMotion(KIT_MOTION)}
-  mat4 place = uToWindow * modelMatrix;
+  mat4 place = ${to} * modelMatrix;
   vAt = (place * vec4(transformed, 1.0)).xyz;
   vNorm = mat3(place) * normal;
   vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
@@ -145,13 +149,13 @@ void main() {
 }`;
 
 /** The uniforms every material here shares with the lab: its power, and the fog's. */
-const shared = () => ({ ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uPower: energyShared.uPower });
+export const labUniforms = () => ({ ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uPower: energyShared.uPower });
 
 function createInteriorMaterial(toWindow, accent) {
   return new THREE.ShaderMaterial({
     fog: true,
-    uniforms: { ...shared(), uTime: energyShared.uTime, uAccent: { value: new THREE.Color(accent) }, uToWindow: { value: toWindow } },
-    vertexShader: INTERIOR_VERTEX,
+    uniforms: { ...labUniforms(), uTime: energyShared.uTime, uAccent: { value: new THREE.Color(accent) }, uToWindow: { value: toWindow } },
+    vertexShader: insideVertex('uToWindow'),
     fragmentShader: INTERIOR_FRAGMENT,
   });
 }
@@ -259,7 +263,7 @@ function createPlanMaterial(room, screen) {
   // A shader's arrays cannot be empty: one of nothing stands far off the screen.
   const some = (list, none) => (list.length ? list : [none]);
   const uniforms = {
-    ...shared(),
+    ...labUniforms(),
     uTime: energyShared.uTime,
     uScale: { value: scale },
     uOutline: { value: new THREE.Vector2((d / 2) * scale, (w / 2) * scale) },
@@ -296,15 +300,16 @@ void main() {
 /*
  * Glass that hides nothing: a faint cool tint, the bright lab reflected more the more it is seen aslant, and the
  * ceiling's lamps, found by following the reflected ray up to them. The colour goes out already multiplied by alpha, so
- * that what is reflected is added to what is behind.
+ * that what is reflected is added to what is behind. `pars` and `paint` put more on the glass: `paint` may change
+ * `added`, the colour, and `alpha`, how much of what is behind it hides.
  */
-const PANE_FRAGMENT = /* glsl */ `
+const paneFragment = (pars, paint) => /* glsl */ `
 uniform float uPower;
 uniform float uCeiling;
 uniform vec3 uNormal;
 uniform vec4 uLamps[LAMP_COUNT];
 varying vec3 vWorld;
-#include <fog_pars_fragment>
+#include <fog_pars_fragment>${pars}
 void main() {
   vec3 view = normalize(vWorld - cameraPosition);
   float fresnel = 0.04 + 0.96 * pow(max(1.0 - abs(dot(view, uNormal)), 0.0), 5.0);
@@ -321,13 +326,14 @@ void main() {
   float power = uPower * uPower;
   float alpha = 0.035 + 0.4 * fresnel;
   vec3 added = vec3(0.002, 0.006, 0.012)
-    + (vec3(0.3, 0.33, 0.37) * fresnel + vec3(1.0, 0.97, 0.92) * min(lamps, 1.0) * (0.018 + 0.2 * fresnel)) * power;
+    + (vec3(0.3, 0.33, 0.37) * fresnel + vec3(1.0, 0.97, 0.92) * min(lamps, 1.0) * (0.018 + 0.2 * fresnel)) * power;${paint}
   gl_FragColor = vec4(added / alpha, alpha);
   #include <fog_fragment>
   gl_FragColor.rgb *= alpha;
 }`;
 
-function createPaneMaterial(room, normal) {
+/** A pane in `room` facing `normal` (world). `pars`, `paint` and `uniforms` add to its glass (see paneFragment). */
+export function createPaneMaterial(room, normal, { pars = '', paint = '', uniforms = {} } = {}) {
   const lamps = ceilingPanels(room.bounds).map((l) => new THREE.Vector4(l.x, l.z, l.w / 2, l.d / 2));
   return new THREE.ShaderMaterial({
     fog: true,
@@ -335,9 +341,9 @@ function createPaneMaterial(room, normal) {
     depthWrite: false,
     premultipliedAlpha: true,
     defines: { LAMP_COUNT: lamps.length },
-    uniforms: { ...shared(), uCeiling: { value: room.h }, uNormal: { value: normal }, uLamps: { value: lamps } },
+    uniforms: { ...labUniforms(), uCeiling: { value: room.h }, uNormal: { value: normal }, uLamps: { value: lamps }, ...uniforms },
     vertexShader: PANE_VERTEX,
-    fragmentShader: PANE_FRAGMENT,
+    fragmentShader: paneFragment(pars, paint),
   });
 }
 

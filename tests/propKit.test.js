@@ -2,9 +2,10 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createPropKit, createKitMaterial, KIT_KINDS } from '../src/render/PropKit.js';
+import { createPropKit, createKitMaterial, KIT_KINDS, KIT_MOTION } from '../src/render/PropKit.js';
 import { KIT_CATALOG, planDecor, buildDecor, mulberry32 } from '../src/render/LabDecor.js';
 import { energyShared } from '../src/render/EnergyMaterials.js';
+import { EndingFX } from '../src/render/EndingFX.js';
 import { ROOM_CONFIGS } from '../src/rooms/index.js';
 import { buildLab } from '../src/puzzle/LabLayout.js';
 
@@ -239,5 +240,206 @@ describe('dressing from the kit', () => {
       vents += ceiling.filter((p) => p.name === 'decor_ceiling_vent').length;
     }
     expect(vents).toBeGreaterThan(5);
+  });
+});
+
+/** Which machines move, and how (see the decor parts in tools/build_lab_kit.py). */
+const MOVING = {
+  decor_display: ['bar', 'wave'],
+  decor_bank: ['bar', 'blink', 'needle', 'wave'],
+  decor_bench_unit: ['blink', 'needle', 'wave'],
+  decor_tanks: ['level', 'needle'],
+  decor_cabinet: ['blink'],
+  decor_rack: ['blink'],
+};
+/** The openings of the screens that hold graph lines and bars: [left, right], [bottom, top]. */
+const SCREENS = {
+  decor_display: { x: [-0.875, 0.875], y: [0.085, 0.915] },
+  decor_bank: { x: [-0.235, 0.235], y: [1.445, 1.815] },
+  decor_bench_unit: { x: [-0.735, -0.465], y: [1.012, 1.182] },
+};
+const WAVES = {
+  decor_display: [{ amplitude: 0.075, k: 8.6, width: 0.006 }, { amplitude: 0.135, k: 8.6, width: 0.011 }],
+  decor_bank: [{ amplitude: 0.05, k: 21, width: 0.01 }],
+  decor_bench_unit: [{ amplitude: 0.048, k: 30, width: 0.008 }],
+};
+/** Dial faces: their radius and centres. */
+const DIALS = {
+  decor_bank: { face: 0.078 * 0.79, at: [[-0.2, 1.03], [0, 1.03], [0.2, 1.03]] },
+  decor_bench_unit: { face: 0.072 * 0.79, at: [[0, 1.06], [0.2, 1.06]] },
+  decor_tanks: { face: 0.069, at: [[-0.31, 1.14]] },
+};
+
+/** The vertices of a part that move one way, with what the shader is given for each. */
+const movingVertices = (name, motion) => {
+  const g = kit.geometry(name);
+  const [position, data, look] = ['position', 'aMotion', 'aKind'].map((n) => g.getAttribute(n));
+  const out = [];
+  for (let i = 0; i < position.count; i++) {
+    if (Math.round(data.getX(i)) !== KIT_MOTION.kinds[motion]) continue;
+    out.push({
+      x: position.getX(i), y: position.getY(i), z: position.getZ(i),
+      code: data.getX(i), a: data.getY(i), b: data.getZ(i), look: look.getX(i),
+    });
+  }
+  return out;
+};
+
+const distinct = (values) => [...new Set(values.map((v) => v.toFixed(3)))];
+
+describe('moving details on the wall machines', () => {
+  it('marks only the machines, so the parts other code merges stay as they were', () => {
+    const names = Object.fromEntries(Object.entries(KIT_MOTION.kinds).map(([name, code]) => [code, name]));
+    for (const name of [...PUZZLE_NODES, ...PROP_NODES]) {
+      const g = kit.geometry(name);
+      const data = g.getAttribute('aMotion');
+      if (!MOVING[name]) {
+        expect(data, name).toBeUndefined();
+        continue;
+      }
+      expect(data.count, name).toBe(g.getAttribute('position').count);
+      const found = new Set();
+      for (let i = 0; i < data.count; i++) {
+        const code = Math.round(data.getX(i));
+        if (code) found.add(names[code]);
+        else expect([data.getX(i), data.getY(i), data.getZ(i)]).toEqual([0, 0, 0]);
+      }
+      expect([...found].sort(), name).toEqual(MOVING[name]);
+    }
+  });
+
+  it('models the graph lines flat, and they stay inside their screens as they run', () => {
+    for (const [name, waves] of Object.entries(WAVES)) {
+      const vertices = movingVertices(name, 'wave');
+      const amplitudes = distinct(vertices.map((v) => Math.abs(v.a))).sort();
+      expect(amplitudes, name).toEqual(waves.map((w) => w.amplitude.toFixed(3)));
+      for (const { amplitude, k, width } of waves) {
+        const line = vertices.filter((v) => Math.abs(Math.abs(v.a) - amplitude) < 1e-3);
+        const half = width / 2;
+        const middles = [];
+        for (const v of line) {
+          expect((v.code - KIT_MOTION.kinds.wave) / 8).toBeCloseTo(half, 4);
+          expect(v.b).toBeCloseTo(k, 2);
+          expect(v.look).toBe(KIT_KINDS.Kit_Emissive);
+          middles.push(v.y - Math.sign(v.a) * half);
+        }
+        // Flat: every vertex sits half a width above or below one height.
+        const middle = middles[0];
+        for (const m of middles) expect(m).toBeCloseTo(middle, 4);
+        expect(line.some((v) => v.a > 0) && line.some((v) => v.a < 0)).toBe(true);
+        // The furthest an edge gets: the crest, with the thickness the shader adds on the slopes.
+        const reach = amplitude + half * Math.sqrt(1 + (amplitude * k) ** 2);
+        const { x, y } = SCREENS[name];
+        expect(middle - reach, name).toBeGreaterThan(y[0]);
+        expect(middle + reach, name).toBeLessThan(y[1]);
+        for (const v of line) {
+          expect(v.x).toBeGreaterThan(x[0]);
+          expect(v.x).toBeLessThan(x[1]);
+        }
+      }
+      // Slow: a crest crosses a screen at a walking pace at most.
+      for (const { k } of waves) {
+        const speed = KIT_MOTION.wave.rate / k;
+        expect(speed, name).toBeGreaterThan(0.05);
+        expect(speed, name).toBeLessThan(0.25);
+      }
+    }
+  });
+
+  it('lets bars and the sight glass drop from their modelled height, never grow past it', () => {
+    for (const [name, motion, count] of [['decor_display', 'bar', 6], ['decor_bank', 'bar', 4], ['decor_tanks', 'level', 1]]) {
+      const vertices = movingVertices(name, motion);
+      const tops = vertices.filter((v) => v.a > 0);
+      const feet = vertices.filter((v) => v.a === 0);
+      expect(tops.length, name).toBe(2 * count);
+      expect(feet.length, name).toBe(2 * count);
+      for (const top of tops) {
+        const foot = feet.find((f) => Math.abs(f.x - top.x) < 1e-4 && Math.abs(f.z - top.z) < 1e-4 && Math.abs(f.y - (top.y - top.a)) < 1e-3);
+        expect(foot, name).toBeDefined();
+      }
+      // Each moves by its own seed.
+      expect(distinct(vertices.map((v) => v.b))).toHaveLength(count);
+    }
+    for (const { low, high } of [KIT_MOTION.bar, KIT_MOTION.level]) {
+      expect(low).toBeGreaterThan(0);
+      expect(high).toBeLessThanOrEqual(1);
+      expect(low).toBeLessThan(high);
+    }
+    expect(KIT_MOTION.level.period).toBeCloseTo(20, 0);
+  });
+
+  it('turns every dial needle about its own centre, within the face', () => {
+    for (const [name, { face, at }] of Object.entries(DIALS)) {
+      const used = new Set();
+      for (const v of movingVertices(name, 'needle')) {
+        const dial = at.findIndex(([x, y]) => Math.hypot(v.x - v.a - x, v.y - v.b - y) < 1e-3);
+        expect(dial, name).toBeGreaterThanOrEqual(0);
+        used.add(dial);
+        // Turning keeps the length, so this holds through any swing.
+        expect(Math.hypot(v.a, v.b)).toBeLessThan(face);
+      }
+      expect(used.size, name).toBe(at.length);
+    }
+    expect(KIT_MOTION.needle.swing).toBeLessThanOrEqual((14 * Math.PI) / 180 + 1e-9);
+  });
+
+  it('blinks only a few small lamps, never a whole screen', () => {
+    const seeds = [];
+    for (const name of Object.keys(MOVING).filter((n) => MOVING[n].includes('blink'))) {
+      const vertices = movingVertices(name, 'blink');
+      expect(vertices.length, name).toBeLessThanOrEqual(12);
+      for (const seed of distinct(vertices.map((v) => v.b))) {
+        const lamp = vertices.filter((v) => v.b.toFixed(3) === seed);
+        const span = (axis) => Math.max(...lamp.map((v) => v[axis])) - Math.min(...lamp.map((v) => v[axis]));
+        expect(lamp, name).toHaveLength(4);
+        expect(span('x'), name).toBeLessThanOrEqual(0.22);
+        expect(span('y'), name).toBeLessThanOrEqual(0.05);
+        seeds.push(seed);
+      }
+      for (const v of vertices) expect(v.look).toBe(KIT_KINDS.Kit_Emissive);
+    }
+    expect(seeds).toHaveLength(7);
+    expect(new Set(seeds).size).toBe(7);
+  });
+
+  it('moves them in the vertex shader, by as much as the lab has power to spare', () => {
+    const { vertexShader, fragmentShader, uniforms } = compile(createKitMaterial({ instancedAccent: true }));
+    expect(vertexShader).toContain('attribute vec3 aMotion');
+    expect(vertexShader).toContain('gl_InstanceID');
+    expect(uniforms.uPower).toBe(energyShared.uPower);
+    // Every movement goes through the one offset, which the power scales down to nothing.
+    const { still } = KIT_MOTION;
+    expect(vertexShader).toContain(`float drive = max(uPower - ${still.toFixed(4)}, 0.0) / ${(1 - still).toFixed(4)};`);
+    expect(vertexShader.match(/transformed\S* *[-+*]?= .*$/gm)).toEqual(['transformed.xy += drive * shift;']);
+    expect(fragmentShader).toContain('vLevel * uPower * uPower');
+  });
+
+  it('has them all still once the ending has shut the lab down', () => {
+    const color = () => ({ color: new THREE.Color(), userData: { baseColor: new THREE.Color() } });
+    const keys = ['blue', 'blueDim', 'green', 'amber', 'purple', 'cyan', 'wireOn', 'wireOff', 'neon'];
+    const fx = new EndingFX({
+      lightRig: {},
+      mats: Object.fromEntries(keys.map((k) => [k, color()])),
+      scene: { fog: { color: new THREE.Color() }, background: new THREE.Color() },
+      shake: {},
+      coneMats: {},
+    });
+    fx.start();
+    // The dark beat, then the red emergency lighting.
+    for (const elapsed of [2, 6]) {
+      fx.update(1 / 60, 0, elapsed, false);
+      expect(energyShared.uPower.value).toBeLessThanOrEqual(KIT_MOTION.still);
+    }
+    fx.reset();
+    expect(energyShared.uPower.value).toBe(1);
+  });
+
+  it('keeps blinking slow and soft, and the screens all but steady', () => {
+    const { blink, screen, bar, needle } = KIT_MOTION;
+    expect(blink.hz[0]).toBeGreaterThanOrEqual(0.2);
+    expect(blink.hz[1]).toBeLessThanOrEqual(0.6);
+    expect(blink.low).toBeGreaterThanOrEqual(0.35);
+    expect(screen.flicker).toBeLessThanOrEqual(0.05);
+    for (const rate of [...bar.rates, ...needle.rates]) expect(rate / (2 * Math.PI)).toBeLessThan(1);
   });
 });

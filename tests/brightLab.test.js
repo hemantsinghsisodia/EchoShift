@@ -16,6 +16,7 @@ import { planDecor, KIT_CATALOG, mulberry32, decorFootprint } from '../src/rende
 import { createObjectView, createNodeConeMaterials } from '../src/render/ObjectViews.js';
 import { createEnergyMaterials } from '../src/render/EnergyMaterials.js';
 import { COLORS } from '../src/core/config.js';
+import { LASER_CORE } from '../src/render/LaserViews.js';
 import { SmoothSSAOEffect, aoBlurRow, BLOOM_THRESHOLD, useValueThreshold, useHalfResLuminance } from '../src/render/PostFX.js';
 import { BloomEffect, SSAOEffect } from 'postprocessing';
 import { bakeLabMap, createLabUniforms } from '../src/render/LabMap.js';
@@ -543,6 +544,45 @@ describe('lasers on pale walls', () => {
       // The glow map replaces the painted strip the view used to lay on the floor.
       expect(createObjectView(laser, viewCtx()).group.getObjectByName('laserSheen')).toBeUndefined();
     }
+  });
+
+  /** A sheet, and a low beam's halo and solid cylinder. */
+  const beams = () => {
+    const sheet = createObjectView(lasers.find(tall), viewCtx()).beams[0];
+    const low = createObjectView(lasers.find((l) => !tall(l)), viewCtx()).beams;
+    return { sheet, solid: low.find((b) => b.material.uniforms.uCore), halo: low.find((b) => !b.material.uniforms.uCore) };
+  };
+
+  it('gives the beams a white-hot core that feeds the bloom no more than the red did', () => {
+    const { sheet, solid } = beams();
+    const peak = (c) => Math.max(c.r, c.g, c.b);
+    for (const { material } of [sheet, solid]) {
+      const { uColor, uCore } = material.uniforms;
+      expect(material.blending).toBe(THREE.NormalBlending);
+      expect(peak(uCore.value)).toBeLessThanOrEqual(peak(uColor.value));
+      // Nearly white, a touch warm.
+      expect(uCore.value.b).toBeGreaterThan(0.7 * uCore.value.r);
+      expect(uCore.value.g).toBeGreaterThan(uCore.value.b);
+      expect(material.fragmentShader).toContain('mix(uColor, uCore, core)');
+    }
+  });
+
+  it('shows the core only on a beam wide on screen, with red either side of it', () => {
+    const { sheet, solid, halo } = beams();
+    const { wire, beam } = LASER_CORE;
+    const range = (a, b) => `smoothstep(${a.toFixed(4)}, ${b.toFixed(4)}, `;
+    // Off at the least width either is drawn at.
+    expect(wire.fromPx).toBeGreaterThanOrEqual(wire.minPx);
+    expect(beam.from).toBeGreaterThan(1);
+    expect(sheet.material.fragmentShader).toContain(`${range(wire.fromPx, wire.fullPx)}w / f)`);
+    expect(solid.material.fragmentShader).toContain(`${range(beam.from, beam.full)}wide)`);
+    expect(wire.share).toBeLessThanOrEqual(0.4);
+    // Across a cylinder the facing is sqrt(1 - s^2), so this leaves the outer half of the width red.
+    expect(beam.facing[0]).toBeGreaterThanOrEqual(Math.sqrt(0.75));
+    // The halo is drawn first (the sort falls back to creation order), or it would wash the centre red.
+    expect(halo.id).toBeLessThan(solid.id);
+    expect(halo.renderOrder).toBe(solid.renderOrder);
+    expect(halo.material.blending).toBe(THREE.NormalBlending);
   });
 
   it('marks the ends of a sheet, so it is not lost seen edge-on', () => {

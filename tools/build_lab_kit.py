@@ -9,7 +9,8 @@ vertices are converted on the way in ((x, y, z) -> (x, -z, y)) and the exporter 
 
 Each part is one node. Material names say what a face is made of (PropKit.js reads them); parts that show a state are
 separate nodes the game draws with its own glow materials. A node's transform is where the game hangs a moving part
-(the lever's hinge, the lens seat, the orb's centre). The vertex colour is baked shading (1 = open).
+(the lever's hinge, the lens seat, the orb's centre). The vertex colour's red is baked shading (1 = open); the rest
+marks what the game moves (see moving).
 
 Exits non-zero when a part is over its triangle budget.
 """
@@ -17,7 +18,7 @@ Exits non-zero when a part is over its triangle budget.
 import math
 import random
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import bpy
@@ -39,6 +40,9 @@ MATERIALS = {
     'emissive': ('Kit_Emissive', (0.10, 0.55, 0.75), 0.3, 0.25),
     'state': ('Kit_State', (0.02, 0.15, 1.0), 0.0, 0.3),
 }
+
+# What the game's kit material can move a vertex with. The codes match KIT_MOTION.kinds in src/render/PropKit.js.
+MOTION = {'wave': 1, 'bar': 2, 'needle': 3, 'blink': 4, 'level': 5}
 
 # Faces whose normals are closer than this (cosine of 50 degrees) meet in a sharp edge.
 BEVEL_FROM = 0.64
@@ -62,6 +66,9 @@ class Geo:
 
     def __init__(self):
         self.p, self.n, self.t = [], [], []
+        # Per vertex, the vertex colour's (green, blue, alpha) of one the game moves, else None (see moving).
+        self.tags = []
+        self.tag = None
         self.lookup = {}
         self.faces_seen = set()
         self.matrix = Matrix.Identity(4)
@@ -79,12 +86,14 @@ class Geo:
     def v(self, p, n):
         p = self.matrix @ Vector(p)
         n = (self.matrix.to_3x3() @ Vector(n)).normalized()
-        key = (round(p.x, 5), round(p.y, 5), round(p.z, 5), round(n.x, 3), round(n.y, 3), round(n.z, 3))
+        tag = self.tag(p) if self.tag else None
+        key = (round(p.x, 5), round(p.y, 5), round(p.z, 5), round(n.x, 3), round(n.y, 3), round(n.z, 3), tag)
         i = self.lookup.get(key)
         if i is None:
             i = self.lookup[key] = len(self.p)
             self.p.append(p)
             self.n.append(n)
+            self.tags.append(tag)
         return i
 
     def tri(self, a, b, c, mat):
@@ -120,9 +129,11 @@ class Geo:
                 a, b = self.p[key[0]], self.p[key[1]]
                 k = (value - a[axis]) / (b[axis] - a[axis])
                 normal = self.n[key[0]].lerp(self.n[key[1]], k).normalized()
+                assert self.tags[key[0]] == self.tags[key[1]], 'a cut between vertices that move differently'
                 made[key] = len(self.p)
                 self.p.append(a.lerp(b, k))
                 self.n.append(normal)
+                self.tags.append(self.tags[key[0]])
             return made[key]
 
         old, self.t = self.t[start:], self.t[:start]
@@ -1088,7 +1099,8 @@ def decor_rack(g):
                 decal(g, 'metal', (-0.12, mid - 0.072 + k * 0.048, face + 0.001), (0, 0, 1), (0, 1, 0), 0.22, 0.022)
             for dy in (-0.035, 0.035):
                 decal(g, 'metal', (0.135, mid + dy, face + 0.001), (0, 0, 1), (0, 1, 0), 0.16, 0.048)
-                decal(g, 'emissive', (0.135, mid + dy, face + 0.002), (0, 0, 1), (0, 1, 0), 0.14, 0.028)
+                with blinking(g, 0.67 if (i, dy) == (4, 0.035) else None):
+                    decal(g, 'emissive', (0.135, mid + dy, face + 0.002), (0, 0, 1), (0, 1, 0), 0.14, 0.028)
         elif i == 3:
             for k in range(4):
                 decal(g, 'metal', (-0.14, mid - 0.066 + k * 0.044, face + 0.001), (0, 0, 1), (0, 1, 0), 0.2, 0.02)
@@ -1098,7 +1110,8 @@ def decor_rack(g):
         elif i == 2:
             for k in range(4):
                 decal(g, 'metal', (-0.2 + k * 0.04, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.02, 0.15)
-            decal(g, 'emissive', (0.01, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.085, 0.03)
+            with blinking(g, 0.07):
+                decal(g, 'emissive', (0.01, mid, face + 0.001), (0, 0, 1), (0, 1, 0), 0.085, 0.03)
             for x in (0.11, 0.195):
                 hexhead(g, (x, mid, face), 'z', r=0.035, h=0.018)
         else:
@@ -1205,6 +1218,42 @@ def panel(g, mat, x, y, w, h, z):
     decal(g, mat, (x, y, z), (0, 0, 1), (0, 1, 0), w, h)
 
 
+@contextmanager
+def moving(g, motion, green=0.0, blue=0.0, extra=0.0):
+    """
+    Mark the vertices drawn inside for the game to move. The vertex colour's red stays the baked shading, alpha becomes
+    the motion's code / 8 (a still vertex has 1) and green and blue its two parameters, 0..1 or functions of the
+    vertex's place. `extra` goes on top of alpha: a wave's half width, far below the 1/16 that would change the code.
+    """
+    def tag(p):
+        pair = [f(p) if callable(f) else f for f in (green, blue)]
+        assert all(0 <= v <= 1 for v in pair) and 0 <= extra < 0.05, (motion, pair, extra)
+        return (*(round(v, 5) for v in pair), MOTION[motion] / 8 + extra)
+
+    old, g.tag = g.tag, tag
+    try:
+        yield
+    finally:
+        g.tag = old
+
+
+def wave(g, x0, step, count, y, amplitude, k, width, z):
+    """A sine trace `k` radians per metre, modelled flat at its middle height `y`: the game bends it and runs it along."""
+    with moving(g, 'wave', lambda p: 0.5 + math.copysign(amplitude, p.y - y), k / 64, width / 2):
+        trace(g, 'emissive', [(x0 + i * step, y) for i in range(count)], width, z)
+
+
+def bar(g, x, y, w, h, z, seed, motion='bar'):
+    """A lit column `h` tall on `y`, which the game shortens: only its top vertices carry the height it can give up."""
+    with moving(g, motion, lambda p: h if p.y > y + h / 2 else 0.0, seed):
+        panel(g, 'emissive', x, y + h / 2, w, h, z)
+
+
+def blinking(g, seed):
+    """A small lamp that blinks slowly, at a pace `seed` (0..1) sets; None leaves it lit."""
+    return nullcontext() if seed is None else moving(g, 'blink', blue=seed)
+
+
 def louvres(g, x, y, w, h, z, n):
     """Slanted slats over a dark slot, standing just proud of the face at `z`."""
     panel(g, 'metal', x, y, w + 0.02, h + 0.01, z + 0.001)
@@ -1220,7 +1269,8 @@ def dial(g, x, y, z, r, turn, seg=14):
     lathe(g, 'brass', [(r, 0), (r * 0.91, 0.016), (r * 0.78, 0.004)], seg, (x, y, z), 'z', smooth=35)
     lathe(g, 'metal', [(r * 0.79, 0.005), (0, 0.005)], seg, (x, y, z), 'z')
     a = math.radians(turn)
-    trace(g, 'paint', [(x, y), (x + math.sin(a) * r * 0.66, y + math.cos(a) * r * 0.66)], r * 0.11, z + 0.0065)
+    with moving(g, 'needle', lambda p: 0.5 + p.x - x, lambda p: 0.5 + p.y - y):
+        trace(g, 'paint', [(x, y), (x + math.sin(a) * r * 0.66, y + math.cos(a) * r * 0.66)], r * 0.11, z + 0.0065)
     stud(g, (x, y, z + 0.0065), 'z', r=r * 0.16, h=0.008)
 
 
@@ -1259,12 +1309,12 @@ def decor_bank(g):
     panel(g, 'metal', 0, 1.63, 0.48, 0.38, z + 0.002)
     for k in range(1, 4):
         panel(g, 'steel', 0, 1.445 + k * 0.092, 0.44, 0.0035, z + 0.0028)
-    trace(g, 'emissive', [(x, 1.66 + 0.072 * math.sin(x * 21) * (0.65 + x)) for x in (-0.2 + i * 0.025 for i in range(17))],
-          0.01, z + 0.004)
+    wave(g, -0.2, 0.025, 17, 1.66, 0.05, 21, 0.01, z + 0.004)
     for k, h in enumerate((0.05, 0.085, 0.035, 0.065)):
-        panel(g, 'emissive', -0.15 + k * 0.045, 1.47 + h / 2, 0.024, h, z + 0.004)
-    for x in (-0.19, -0.11):
-        panel(g, 'emissive', x, 1.332, 0.045, 0.022, z + 0.002)
+        bar(g, -0.15 + k * 0.045, 1.47, 0.024, h, z + 0.004, k * 0.618 % 1)
+    for x, seed in ((-0.19, 0.13), (-0.11, 0.52)):
+        with blinking(g, seed):
+            panel(g, 'emissive', x, 1.332, 0.045, 0.022, z + 0.002)
     for x in (0.11, 0.19):
         stud(g, (x, 1.332, z), 'z', r=0.022, h=0.012)
     door(0, 0.82, 1.24)
@@ -1278,7 +1328,8 @@ def decor_bank(g):
     door(0.69, 1.27, 1.94)
     prism(g, 'metal', octagon(0.235, 0.21, 0.045, 0.69, 1.64), 'z', z - 0.002, z + 0.01, bevel=0.006, skip={'cap0'})
     for k, w in enumerate((0.33, 0.21, 0.28)):
-        panel(g, 'emissive', 0.69 - (0.34 - w) / 2, 1.755 - k * 0.07, w, 0.024, z + 0.011)
+        with blinking(g, 0.81 if k == 1 else None):
+            panel(g, 'emissive', 0.69 - (0.34 - w) / 2, 1.755 - k * 0.07, w, 0.024, z + 0.011)
     for x in (0.59, 0.69, 0.79):
         lathe(g, 'brass', [(0.03, 0), (0.024, 0.022), (0, 0.022)], 10, (x, 1.52, z + 0.01), 'z', smooth=30)
     panel(g, 'steel', 0.69, 1.345, 0.3, 0.035, z + 0.002)
@@ -1330,11 +1381,12 @@ def decor_tanks(g):
         a = math.radians(-100 + k * 50)
         trace(g, 'metal', [(-TANK_X + math.sin(a) * 0.044, 1.14 + math.cos(a) * 0.044),
                            (-TANK_X + math.sin(a) * 0.06, 1.14 + math.cos(a) * 0.06)], 0.007, 0.2793)
-    trace(g, 'metal', [(-TANK_X, 1.14), (-TANK_X + 0.035, 1.175)], 0.009, 0.28)
+    with moving(g, 'needle', lambda p: 0.5 + p.x + TANK_X, lambda p: 0.5 + p.y - 1.14):
+        trace(g, 'metal', [(-TANK_X, 1.14), (-TANK_X + 0.035, 1.175)], 0.009, 0.28)
     stud(g, (-TANK_X, 1.14, 0.28), 'z', r=0.013, h=0.008)
     # A narrow lit sight glass on the right one.
     box(g, 'metal', TANK_X - 0.05, TANK_X + 0.05, 0.66, 1.36, 0.22, 0.272, bevel=0.014, skip={'-z'})
-    panel(g, 'emissive', TANK_X, 1.01, 0.03, 0.6, 0.2732)
+    bar(g, TANK_X, 0.71, 0.03, 0.6, 0.2732, 0.0, 'level')
     for k in range(5):
         panel(g, 'metal', TANK_X, 0.79 + k * 0.11, 0.034, 0.006, 0.274)
     for y0, y1 in ((0.64, 0.7), (1.32, 1.38)):
@@ -1357,11 +1409,10 @@ def decor_display(g):
         panel(g, 'steel', -0.875 + k * 0.219, cy, 0.0035, 0.8, z)
     for k in range(1, 4):
         panel(g, 'steel', 0, cy - 0.415 + k * 0.2075, 1.72, 0.0035, z + 0.0002)
-    xs = [-0.82 + i * 0.047 for i in range(24)]
-    trace(g, 'emissive', [(x, 0.66 + 0.135 * math.sin((x + 0.82) * 8.6)) for x in xs], 0.011, z + 0.0012)
-    trace(g, 'emissive', [(x, 0.66 + 0.075 * math.sin((x + 0.82) * 8.6 + 2.1)) for x in xs], 0.006, z + 0.0014)
+    wave(g, -0.82, 0.047, 24, 0.66, 0.135, 8.6, 0.011, z + 0.0012)
+    wave(g, -0.82, 0.047, 24, 0.66, 0.075, 8.6, 0.006, z + 0.0014)
     for k, h in enumerate((0.11, 0.19, 0.14, 0.24, 0.17, 0.09)):
-        panel(g, 'emissive', 0.44 + k * 0.07, 0.16 + h / 2, 0.03, h, z + 0.001)
+        bar(g, 0.44 + k * 0.07, 0.16, 0.03, h, z + 0.001, k * 0.618 % 1)
     trace(g, 'emissive', [(x, 0.25 + (0.06 if i % 4 in (1, 2) else 0)) for i, x in enumerate((-0.8, -0.68, -0.68, -0.54, -0.54,
           -0.4, -0.4, -0.22, -0.22, -0.06, -0.06, 0.14, 0.14, 0.3))], 0.008, z + 0.001)
     for k, w in enumerate((0.26, 0.17, 0.22)):
@@ -1384,7 +1435,8 @@ def decor_cabinet(g):
     louvres(g, -0.02, 0.44, 0.5, 0.3, z, 5)
     prism(g, 'metal', octagon(0.2, 0.075, 0.022, -0.08, 1.635), 'z', z - 0.002, z + 0.008, bevel=0.004, skip={'cap0'})
     for k, w in enumerate((0.3, 0.2)):
-        panel(g, 'emissive', -0.23 + w / 2, 1.662 - k * 0.052, w, 0.022, z + 0.009)
+        with blinking(g, 0.34 if k == 1 else None):
+            panel(g, 'emissive', -0.23 + w / 2, 1.662 - k * 0.052, w, 0.022, z + 0.009)
     # Latches on the right, hinges on the left.
     for y in (0.82, 1.3):
         box(g, 'brass', 0.29, 0.39, y - 0.035, y + 0.035, z - 0.002, 0.25, bevel=0.008, skip={'-z'})
@@ -1420,10 +1472,11 @@ def decor_bench_unit(g):
     prism(g, 'metal', octagon(0.165, 0.11, 0.028, -0.6, top + 0.172), 'z', 0.208, 0.228, bevel=0.006,
           holes=[rect(0.135, 0.085, -0.6, top + 0.172)], skip={'cap0'})
     panel(g, 'metal', -0.6, top + 0.172, 0.28, 0.18, 0.2112)
-    trace(g, 'emissive', [(-0.72 + i * 0.03, top + 0.172 + 0.048 * math.sin(i * 1.35)) for i in range(9)], 0.008, 0.2125)
+    wave(g, -0.72, 0.03, 9, top + 0.172, 0.048, 30, 0.008, 0.2125)
     for y in (0.235, 0.14):
         lathe(g, 'brass', [(0.034, 0), (0.028, 0.026), (0, 0.026)], 8, (-0.335, top + y, 0.208), 'z', smooth=30)
-    panel(g, 'emissive', -0.335, top + 0.065, 0.07, 0.022, 0.212)
+    with blinking(g, 0.93):
+        panel(g, 'emissive', -0.335, top + 0.065, 0.07, 0.022, 0.212)
     # A meter box with two dials.
     prism(g, 'metal', octagon(0.22, 0.12, 0.04, 0.1, top + 0.117), 'z', 0.02, 0.17, bevel=0.014, skip={'cap0'})
     for x, turn in ((0.0, -35), (0.2, 45)):
@@ -1762,7 +1815,8 @@ def build_object(name, fn, at, tilt, ground, materials):
     mesh.polygons.foreach_set('use_smooth', [True] * len(g.t))
     mesh.normals_split_custom_set_from_vertices([blender(g.n[i]) for i in used_verts])
     colour = mesh.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
-    colour.data.foreach_set('color', [c for i in used_verts for c in (shade[i], shade[i], shade[i], 1.0)])
+    # Grey shading on a still vertex; a moving one keeps only its red (see moving).
+    colour.data.foreach_set('color', [c for i in used_verts for c in (shade[i], *(g.tags[i] or (shade[i], shade[i], 1.0)))])
     mesh.color_attributes.active_color = colour
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)
@@ -1851,7 +1905,10 @@ def preview_materials():
         mix.blend_type = 'MULTIPLY'
         mix.inputs[0].default_value = 0.85
         mix.inputs[6].default_value = (*colour, 1)
-        tree.links.new(attr.outputs['Color'], mix.inputs[7])
+        # Only red is shading: a moving vertex keeps its parameters in the other channels.
+        split = tree.nodes.new('ShaderNodeSeparateColor')
+        tree.links.new(attr.outputs['Color'], split.inputs['Color'])
+        tree.links.new(split.outputs['Red'], mix.inputs[7])
         tree.links.new(mix.outputs[2], bsdf.inputs['Base Color'])
 
 

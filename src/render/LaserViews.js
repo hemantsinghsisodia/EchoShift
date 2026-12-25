@@ -15,7 +15,36 @@ const laserShader = ({ uniforms, vertexShader, fragmentShader, side = THREE.Fron
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
   });
 
+/**
+ * The white-hot core down the middle of a live laser. Its colour is `tint` times the red's brightest channel, so it never
+ * feeds the bloom more than the red did. A hot pink-white, not a pure one, which is the tone of the lab's walls and makes
+ * the beam look hollow; and only on a beam wide enough on screen, as a thin pale line looks like a gap.
+ */
+export const LASER_CORE = {
+  tint: [1, 0.77, 0.72],
+  /**
+   * Grid wires: how wide the level (`across`) and upright ones are (m), the least they are drawn at (px), the on-screen
+   * width the core fades in over (px) and the share of the wire it takes, fading softly to its edge.
+   */
+  wire: { across: 0.028, up: 0.02, minPx: 2.4, fromPx: 3.5, fullPx: 11, share: 0.36 },
+  /**
+   * The thin beam: its diameter (m), the width, as a multiple of the least it is drawn at, over which the core fades in,
+   * and the facing at which the white starts and is full.
+   */
+  beam: { width: 0.038, from: 2.5, full: 7, facing: [0.92, 1] },
+};
+
+const float = (x) => x.toFixed(4);
+
 const redUniforms = (extra = {}) => ({ uTime: { value: 0 }, uColor: { value: new THREE.Color(COLORS.red) }, ...extra });
+
+/** The red of a beam and the near-white of its core (see LASER_CORE). */
+function coreUniforms(extra) {
+  const uniforms = redUniforms(extra);
+  const { r, g, b } = uniforms.uColor.value;
+  uniforms.uCore = { value: new THREE.Color(...LASER_CORE.tint).multiplyScalar(Math.max(r, g, b)) };
+  return uniforms;
+}
 
 const UV_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -26,9 +55,10 @@ const UV_VERTEX = /* glsl */ `
 const GRID_PITCH = 0.3;
 
 /** A grid of thin wires across a `length` x `height` sheet, the cells between them almost clear. */
-const laserSheetMaterial = (length, height) =>
-  laserShader({
-    uniforms: redUniforms({
+const laserSheetMaterial = (length, height) => {
+  const { across, up, minPx, fromPx, fullPx, share } = LASER_CORE.wire;
+  return laserShader({
+    uniforms: coreUniforms({
       uOn: { value: 1 },
       uSize: { value: new THREE.Vector2(length, height) },
       uCells: { value: new THREE.Vector2(Math.max(4, Math.round(length / GRID_PITCH)), Math.max(4, Math.round(height / GRID_PITCH))) },
@@ -38,29 +68,37 @@ const laserSheetMaterial = (length, height) =>
       uniform float uTime;
       uniform float uOn;
       uniform vec3 uColor;
+      uniform vec3 uCore;
       uniform vec2 uSize;
       uniform vec2 uCells;
       varying vec2 vUv;
-      // Coverage of a wire \`w\` wide, \`d\` away, by a pixel \`f\` across. Never thinner than 2.4 px: unlike a panel seam a
+      // Coverage of a wire \`w\` wide, \`d\` away, by a pixel \`f\` across. Never thinner than ${minPx} px: unlike a panel seam a
       // laser must not fade with distance, and a thinner red line turns pink on a pale wall.
       float wire(float d, float w, float f) {
-        return clamp((max(0.5 * w, 1.2 * f) - d) / max(f, 1e-5) + 0.5, 0.0, 1.0);
+        return clamp((max(0.5 * w, ${float(minPx / 2)} * f) - d) / max(f, 1e-5) + 0.5, 0.0, 1.0);
+      }
+      // The same for its white-hot middle, which fades in only as the wire grows wide on screen.
+      float hot(float d, float w, float f) {
+        f = max(f, 1e-5);
+        return exp(-pow(d / (${float(share / 3)} * w), 2.0)) * smoothstep(${float(fromPx)}, ${float(fullPx)}, w / f);
       }
       void main() {
         vec2 p = vUv * uSize;
         vec2 f = fwidth(p);
         vec2 pitch = uSize / uCells;
         vec2 d = abs(fract(p / pitch) - 0.5) * pitch;
-        float line = max(wire(d.y, 0.018, f.y), 0.95 * wire(d.x, 0.012, f.x));
+        float line = max(wire(d.y, ${float(across)}, f.y), 0.95 * wire(d.x, ${float(up)}, f.x));
+        float core = max(hot(d.y, ${float(across)}, f.y), hot(d.x, ${float(up)}, f.x));
         float glow = max(exp(-pow(d.y / 0.022, 2.0)), 0.7 * exp(-pow(d.x / 0.016, 2.0))) * 0.26;
         float flick = 0.97 + 0.03 * sin(uTime * 41.0);
         float a = clamp(max(line, glow) + 0.04, 0.0, 1.0) * flick * uOn;
         // A pulse of charge runs along the wires.
-        gl_FragColor = vec4(uColor * (1.18 + 0.1 * sin(p.x * 7.0 - uTime * 9.0)), a);
+        gl_FragColor = vec4(mix(uColor, uCore, core) * (1.18 + 0.1 * sin(p.x * 7.0 - uTime * 9.0)), a);
       }
     `,
     side: THREE.DoubleSide,
   });
+};
 
 /** The faintest haze around a sheet laser, like air heated by the wires. */
 const laserHaloMaterial = () =>
@@ -85,44 +123,57 @@ const laserHaloMaterial = () =>
 
 /**
  * The cylinder is kept about 1.3 px thick however far away it is, so a thin beam never breaks into dashes across a
- * large room.
+ * large room. For the core: \`vWidth\` is the real radius and the least one drawn (both run straight along the beam, so any
+ * fragment can compare them), and \`vAcross\` the direction to the eye with its part along the beam taken out.
  */
 const BEAM_VERTEX = /* glsl */ `
   varying vec3 vN;
   varying vec3 vV;
+  varying vec3 vAcross;
+  varying vec2 vWidth;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vec4 axis = modelViewMatrix * vec4(0.0, position.y, 0.0, 1.0);
     vec3 radial = mv.xyz - axis.xyz;
     float radius = length(radial);
-    float least = max(0.0, -axis.z) * 0.0012;
+    float least = -axis.z * 0.0012;
+    vWidth = vec2(radius, least);
     if (radius > 1e-6 && radius < least) mv.xyz = axis.xyz + radial * (least / radius);
     vN = normalize(normalMatrix * normal);
     vV = normalize(-mv.xyz);
+    vec3 along = normalize(modelViewMatrix[1].xyz);
+    vAcross = along * dot(mv.xyz, along) - mv.xyz;
     gl_Position = projectionMatrix * mv;
   }
 `;
 
-/** A thin beam: a solid red core, or (halo) a tight soft sleeve around it. */
-const laserBeamMaterial = (halo) =>
-  laserShader({
-    uniforms: redUniforms({ uGain: { value: 1 } }),
+/** A thin beam: a solid red cylinder with a white-hot centre, or (halo) a tight soft sleeve around it. */
+const laserBeamMaterial = (halo) => {
+  const { from, full, facing } = LASER_CORE.beam;
+  // \`across\` is 1 down the middle of what is seen of the cylinder and 0 at its two edges, from any angle.
+  const solid = /* glsl */ `
+        float across = abs(dot(normalize(vN), normalize(vAcross)));
+        float wide = vWidth.x / max(vWidth.y, 1e-6);
+        float core = smoothstep(${float(facing[0])}, ${float(facing[1])}, across) * smoothstep(${float(from)}, ${float(full)}, wide);
+        gl_FragColor = vec4(mix(uColor, uCore, core) * (1.4 + 0.2 * pow(facing, 4.0)), 1.0);`;
+  return laserShader({
+    uniforms: (halo ? redUniforms : coreUniforms)({ uGain: { value: 1 } }),
     vertexShader: BEAM_VERTEX,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
+      uniform vec3 uCore;
       uniform float uGain;
       varying vec3 vN;
       varying vec3 vV;
+      varying vec3 vAcross;
+      varying vec2 vWidth;
       void main() {
         float facing = abs(dot(normalize(vN), normalize(vV)));
-        ${
-          halo
-            ? 'gl_FragColor = vec4(uColor * 1.3 * uGain, pow(facing, 2.5) * 0.3);'
-            : 'gl_FragColor = vec4(uColor * (1.4 + 0.2 * pow(facing, 4.0)), 1.0);'
-        }
+        ${halo ? 'gl_FragColor = vec4(uColor * 1.3 * uGain, pow(facing, 2.5) * 0.4);' : solid}
       }
     `,
   });
+};
 
 /**
  * The floor under a laser that fills a volume: a hatched, outlined rectangle over every spot where a player is hit,
@@ -160,7 +211,7 @@ const laserAreaMaterial = (width, depth) =>
   });
 
 /** The thin beam's halo diameter (m). */
-const HALO_WIDTH = 0.09;
+const HALO_WIDTH = 0.11;
 /** Half the depth along the sheet of the kit's two posts: the frame post, and the foot of the low one. */
 const FRAME_HALF = 0.1;
 const FOOT_HALF = 0.16;
@@ -364,11 +415,12 @@ export class LaserView {
     }
     const length = to - from;
     const middle = (from + to) / 2;
-    const core = mesh(geos.cylinderLow, this.own(laserBeamMaterial(false)), 0.03, length, 0.03);
+    // The halo is made first: the two sort alike, so it is drawn under the solid beam and cannot wash its white red.
     const halo = mesh(geos.cylinderLow, this.own(laserBeamMaterial(true)), HALO_WIDTH, length, HALO_WIDTH);
+    const solid = mesh(geos.cylinderLow, this.own(laserBeamMaterial(false)), LASER_CORE.beam.width, length, LASER_CORE.beam.width);
     this.halo = halo;
     this.haloLen = length;
-    for (const m of [core, halo]) {
+    for (const m of [halo, solid]) {
       if (this.alongX) m.rotation.z = Math.PI / 2;
       else m.rotation.x = Math.PI / 2;
       m.position.set(this.alongX ? middle : 0, 0, this.alongX ? 0 : middle);

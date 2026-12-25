@@ -2435,6 +2435,176 @@ def crane_beacon_state(g):
     lathe(g, 'state', [(0.04, 0), (0.038, 0.022), (0.024, 0.042), (0, 0.05)], 8, (-0.18, -0.022, 0), '-y', smooth=70)
 
 
+# ---- vault ------------------------------------------------------------------------------------------------------------
+# Room 3's vault surround (VaultView) on one face of the wall: x across the doorway, y up from the floor, z out of the
+# wall. Modelled round the laser's opening, 2.4 x 3.2 m; nothing comes within 4 cm of it. The jaws are modelled shut, the
+# side one as the right-hand one (the game mirrors it for the left); they slide 0.15 m away from the doorway, over a bed
+# with a lit channel and in under a deeper keeper, their bolts running through collars on it.
+
+VAULT_IN = (1.24, 3.24)  # half the opening's width and its height, with VAULT.margin, of src/render/VaultView.js
+VAULT_OUT = (2.05, 4.0, 0.4)  # VAULT.half, .top and .chamfer
+VAULT_BOLT_Z, VAULT_BOLT_R = 0.135, 0.052
+VAULT_BOLTS_Y = (0.75, 2.3)  # the side jaws' bolts
+VAULT_BOLTS_X = (-0.62, 0.62)  # the top jaw's
+VAULT_JAW_Z = (0.085, 0.14)
+
+
+def vault_arch(d):
+    """The outline `d` inside the outer one, from the right foot over the top to the left foot: (x, y) points."""
+    hw, top, cut = VAULT_OUT
+    x, y, c = hw - d, top - d, cut - d * (2 - math.sqrt(2))
+    return [(x, 0), (x, y - c), (x - c, y), (c - x, y), (-x, y - c), (-x, 0)]
+
+
+def vault_door(e):
+    """The square outline `e` outside what is kept clear of the doorway, the same way round."""
+    x, y = VAULT_IN[0] + e, VAULT_IN[1] + e
+    return [(x, 0), (x, y), (-x, y), (-x, 0)]
+
+
+def vault_face(g, mat, inner, outer, z):
+    """The flat strip between two outlines at depth z."""
+    for i in range(len(inner) - 1):
+        quad(g, mat, V(*inner[i], z), V(*inner[i + 1], z), V(*outer[i + 1], z), V(*outer[i], z), (0, 0, 1))
+
+
+def vault_wall(g, mat, path, z0, z1, out):
+    """A wall along an outline from depth z0 to z1, facing away from the doorway (out 1) or into it (-1)."""
+    for a, b in zip(path, path[1:]):
+        normal = Vector((b[1] - a[1], -(b[0] - a[0]), 0)).normalized() * out
+        quad(g, mat, V(*a, z0), V(*b, z0), V(*b, z1), V(*a, z1), normal)
+
+
+@part('vault_frame', ground='wall')
+def vault_frame(g):
+    # The outer band: its side, a chamfer, a steel trim, a groove for the strip and a charcoal inside.
+    vault_wall(g, 'metal', vault_arch(0), 0, 0.07, 1)
+    low, high = vault_arch(0), vault_arch(0.02)
+    for i in range(5):
+        a, b = Vector((*low[i], 0)), Vector((*low[i + 1], 0))
+        out = Vector((b.y - a.y, a.x - b.x, 0)).normalized()
+        quad(g, 'steel', V(*low[i], 0.07), V(*low[i + 1], 0.07), V(*high[i + 1], 0.09), V(*high[i], 0.09),
+             out + Vector((0, 0, 1)))
+    vault_face(g, 'steel', vault_arch(0.085), vault_arch(0.02), 0.09)
+    vault_wall(g, 'metal', vault_arch(0.085), 0.075, 0.09, -1)
+    vault_wall(g, 'metal', vault_arch(0.12), 0.075, 0.09, 1)
+    vault_face(g, 'metal', vault_arch(0.19), vault_arch(0.12), 0.09)
+    vault_wall(g, 'metal', vault_arch(0.19), 0.06, 0.09, -1)
+
+    # The bed: its reveal in the doorway with a steel edge, the channel the jaws uncover, and the plate they slide on.
+    vault_wall(g, 'metal', vault_door(0), 0, 0.075, -1)
+    vault_face(g, 'steel', vault_door(0), vault_door(0.015), 0.075)
+    vault_wall(g, 'metal', vault_door(0.015), 0.055, 0.075, 1)
+    vault_face(g, 'metal', vault_door(0.015), vault_door(0.04), 0.055)
+    vault_face(g, 'metal', vault_door(0.11), vault_door(0.135), 0.055)
+    vault_wall(g, 'metal', vault_door(0.135), 0.055, 0.075, -1)
+    vault_face(g, 'metal', vault_door(0.135), vault_door(0.15), 0.075)
+    vault_wall(g, 'metal', vault_door(0.15), 0.06, 0.075, 1)
+    inner, outer = vault_door(0.15), vault_arch(0.19)
+    ids = [g.v(V(*p, 0.06), (0, 0, 1)) for p in (*inner, *outer)]
+    d0, d1, d2, d3, a0, a1, a2, a3, a4, a5 = ids
+    for tri in ((d0, a0, a1), (d0, a1, d1), (d1, a1, a2), (d1, a2, a3), (d1, a3, d2), (d2, a3, a4), (d2, a4, a5),
+                (d2, a5, d3)):
+        g.tri(*tri, 'metal')
+
+    # The keeper the jaws run in under, open where the collars are.
+    (ox, oy), (cx, cy), (ix, iy), (jx, jy) = vault_arch(0.19)[1], vault_arch(0.19)[2], vault_arch(0.33)[2], vault_arch(0.33)[1]
+    gap = 0.09
+    low_bolt, high_bolt = VAULT_BOLTS_Y
+    top_bolt = VAULT_BOLTS_X[1]
+    for s in (1, -1):
+        pieces = [
+            [(jx, 0), (ox, 0), (ox, low_bolt - gap), (jx, low_bolt - gap)],
+            [(jx, low_bolt + gap), (ox, low_bolt + gap), (ox, high_bolt - gap), (jx, high_bolt - gap)],
+            [(jx, high_bolt + gap), (ox, high_bolt + gap), (ox, oy), (cx, cy), (top_bolt + gap, cy),
+             (top_bolt + gap, iy), (ix, iy), (jx, jy)],
+        ]
+        for k, profile in enumerate(pieces):
+            prism(g, 'metal', [(s * x, y) for x, y in profile], 'z', 0.06, 0.16, bevel=0, skip={'cap0'})
+    half = top_bolt - gap
+    box(g, 'metal', -half, half, iy, cy, 0.06, 0.16, bevel=0, skip={'-z'})
+
+    # Steel plates set into it.
+    mid = (jx + ox) / 2
+    for s in (-1, 1):
+        for y0, y1 in ((low_bolt + 0.17, high_bolt - 0.17), (high_bolt + 0.17, jy - 0.1)):
+            raised(g, 'steel', rect(0.046, (y1 - y0) / 2, s * mid, (y0 + y1) / 2), 0.16, 0.012, 0.012)
+        decal(g, 'steel', (s * (top_bolt + 0.5), (iy + cy) / 2, 0.161), (0, 0, 1), (0, 1, 0), 0.56, 0.08)
+    raised(g, 'steel', rect(half - 0.1, 0.046, 0, (iy + cy) / 2), 0.16, 0.012, 0.012)
+
+    # Brass collars for the bolts.
+    for y in VAULT_BOLTS_Y:
+        for s in (-1, 1):
+            prism(g, 'brass', octagon(0.074, 0.074, 0.03, VAULT_BOLT_Z, y), 'x', *sorted((s * 1.73, s * 1.85)), bevel=0)
+    for x in VAULT_BOLTS_X:
+        prism(g, 'brass', octagon(0.074, 0.074, 0.03, x, VAULT_BOLT_Z), 'y', 3.69, 3.79, bevel=0)
+
+    # Corner bolts: two heads where the keeper turns, small ones round the steel trim.
+    turn = (vault_arch(0.26)[1], vault_arch(0.26)[2])
+    at = ((turn[0][0] + turn[1][0]) / 2, (turn[0][1] + turn[1][1]) / 2)
+    for s in (-1, 1):
+        hexhead(g, (s * at[0], at[1], 0.16), 'z', r=0.045, h=0.018)
+        for x, y in ((1.998, 0.4), (1.998, 1.55), (1.998, 2.75), (1.2, 3.948)):
+            stud(g, (s * x, y, 0.09), 'z', r=0.024, h=0.014)
+
+    # A plinth under each leg, and hazard stripes over it, rising toward the doorway.
+    for s in (-1, 1):
+        box(g, 'metal', *sorted((s * 1.7, s * VAULT_OUT[0])), 0, 0.2, 0, 0.19, bevel=0, skip={'-y', '-z'})
+        for k in range(3):
+            y = 0.23 + 0.13 * k
+            points = [(ox - 0.008, y), (jx + 0.008, y + 0.08), (jx + 0.008, y + 0.15), (ox - 0.008, y + 0.07)]
+            quad(g, 'orange', *(V(s * px, py, 0.161) for px, py in points), (0, 0, 1))
+
+
+def vault_bolt(g, start, axis, length):
+    """A locking bolt from inside a jaw: a steel cylinder with a brass button on its end."""
+    r = VAULT_BOLT_R
+    lathe(g, 'steel', [(r, 0), (r, length - 0.016), (r - 0.014, length)], 8, start, axis, smooth=30)
+    lathe(g, 'brass', [(r - 0.014, length), (0, length)], 8, start, axis, smooth=30)
+
+
+@part('vault_jaw_side', ground='wall')
+def vault_jaw_side(g):
+    # A steel plate with four teeth toward the doorway and a brass wear plate on each, a rib down its back edge and two
+    # bolts out of that.
+    tooth, notch, outer = VAULT_IN[0], VAULT_IN[0] + 0.07, 1.6
+    teeth = ((0.02, 0.5), (0.94, 1.4), (1.84, 2.3), (2.74, 3.23))
+    outline = [(outer, 0.02), (outer, 3.23)]
+    for i, (y0, y1) in enumerate(reversed(teeth)):
+        outline += [(tooth, y1), (tooth, y0)]
+        below = len(teeth) - 2 - i
+        if below >= 0:
+            outline += [(notch, y0 - 0.07), (notch, teeth[below][1] + 0.07)]
+    prism(g, 'steel', outline, 'z', *VAULT_JAW_Z, bevel=0, skip={'cap0'})
+    for y0, y1 in teeth:
+        raised(g, 'brass', rect(0.03, (y1 - y0) / 2 - 0.05, tooth + 0.04, (y0 + y1) / 2), VAULT_JAW_Z[1], 0.012, 0.008)
+    # The rib covers the bolts' roots.
+    box(g, 'steel', 1.46, 1.54, 0.02, 3.23, VAULT_JAW_Z[1], 0.19, bevel=0, skip={'-z'})
+    for y in VAULT_BOLTS_Y:
+        vault_bolt(g, (1.5, y, VAULT_BOLT_Z), 'x', 1.86 - 1.5)
+
+
+@part('vault_jaw_top', ground='wall')
+def vault_jaw_top(g):
+    # The same over the doorway: three teeth, the outer two covering the corners.
+    tooth, notch, outer, hw = VAULT_IN[1], VAULT_IN[1] + 0.07, 3.6, 1.6
+    outline = [(-hw, tooth), (-1.05, tooth), (-0.98, notch), (-0.4, notch), (-0.33, tooth), (0.33, tooth), (0.4, notch),
+               (0.98, notch), (1.05, tooth), (hw, tooth), (hw, outer), (-hw, outer)]
+    prism(g, 'steel', outline, 'z', *VAULT_JAW_Z, bevel=0, skip={'cap0'})
+    for x0, x1 in ((-1.55, -1.1), (-0.28, 0.28), (1.1, 1.55)):
+        raised(g, 'brass', rect((x1 - x0) / 2, 0.03, (x0 + x1) / 2, tooth + 0.04), VAULT_JAW_Z[1], 0.012, 0.008)
+    box(g, 'steel', -hw, hw, 3.46, 3.54, VAULT_JAW_Z[1], 0.19, bevel=0, skip={'-z'})
+    for x in VAULT_BOLTS_X:
+        vault_bolt(g, (x, 3.5, VAULT_BOLT_Z), 'y', 3.83 - 3.5)
+
+
+@part('vault_strip_state')
+def vault_strip_state(g):
+    # The slim line in the outer band's groove, and the floor of the channel the jaws uncover.
+    vault_face(g, 'state', vault_arch(0.12), vault_arch(0.085), 0.076)
+    vault_face(g, 'state', vault_door(0.04), vault_door(0.11), 0.056)
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2600,10 +2770,15 @@ def check_budgets(tris):
         ('crane_trolley', tris['crane_trolley'], 520),
         ('crane_load', tris['crane_load'], 420),
         ('crane_beacon_state', tris['crane_beacon_state'], 60),
+        ('vault_frame', tris['vault_frame'], 550),
+        ('vault_jaw_side', tris['vault_jaw_side'], 178),
+        ('vault_jaw_top', tris['vault_jaw_top'], 156),
+        ('vault_strip_state', tris['vault_strip_state'], 16),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_')
+               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_',
+               'vault_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -2902,6 +3077,17 @@ CRANE_EYES = (('crane_enter', (0, 1.6, 7.0), (1.2, 3.5, 0.5)), ('crane_under', (
               ('crane_close', (0.5, 3.5, 1.3), (1.85, 4.3, 0.0)))
 
 
+def slab(x0, x1, y0, y1, z0, z1, material):
+    """A box of a stand-in room, in the game's coordinates."""
+    points = [blender(V(x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    mesh = bpy.data.meshes.new('preview_slab')
+    mesh.from_pydata(points, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new('preview_slab', mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def crane_views(out_dir, parts):
     """
     The crane in a stand-in for room 2 (floor, walls, ceiling, its lamps, the cable tray beside the beam and the pipes
@@ -2928,15 +3114,6 @@ def crane_views(out_dir, parts):
     beacon.data.materials.append(glow_material('Preview_Beacon', (1.0, 0.45, 0.02), 1.5))
     items.append(beacon)
     stage_only(items)
-
-    def slab(x0, x1, y0, y1, z0, z1, material):
-        points = [blender(V(x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
-        mesh = bpy.data.meshes.new('preview_slab')
-        mesh.from_pydata(points, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
-        mesh.materials.append(material)
-        obj = bpy.data.objects.new('preview_slab', mesh)
-        scene.collection.objects.link(obj)
-        return obj
 
     wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
     floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
@@ -2984,6 +3161,64 @@ def look(camera, az, el, corners):
     camera.location = mid + back.normalized() * 30
     camera.rotation_euler = quat.to_euler()
     camera.data.ortho_scale = max(max(xs) - min(xs), max(ys) - min(ys)) * 1.1
+
+
+# Where the vault is seen from, in room 3's own space, the eye 1.6 m over the floor: from across the room, aslant, and
+# 1.2 m from the wall, at a jaw and up at a corner.
+VAULT_EYES = (('vault_far', (0, 1.6, 6.0), (0, 2.0, -2.8)), ('vault_aslant', (2.2, 1.6, 0.6), (0.1, 2.0, -2.8)),
+              ('vault_close', (0.4, 1.6, -1.6), (1.45, 1.75, -2.8)), ('vault_corner', (0.7, 1.6, -1.45), (1.6, 3.4, -2.8)))
+
+
+def vault_views(out_dir, parts):
+    """
+    The vault on the south face of room 3's inner wall, in a stand-in for the room with its laser, the equipment beside
+    the door and the pipes over it: the jaws shut under a red strip, and open under a green one.
+    """
+    scene = bpy.context.scene
+    face = -2.8
+
+    def placed(name, at, **kw):
+        copy = parts[name].copy()
+        scene.collection.objects.link(copy)
+        copy.matrix_world = game_matrix(offset=at, **kw)
+        copy.hide_render = False
+        return copy
+
+    for on, label in ((True, 'shut'), (False, 'open')):
+        back = 0.0 if on else 0.15
+        items = [placed('vault_frame', (0, 0, face)), placed('vault_jaw_side', (back, 0, face)),
+                 placed('vault_jaw_side', (-back, 0, face), scale=(-1, 1, 1)), placed('vault_jaw_top', (0, back, face))]
+        strip = placed('vault_strip_state', (0, 0, face))
+        strip.data = strip.data.copy()
+        strip.data.materials.clear()
+        strip.data.materials.append(glow_material(f'Preview_Vault_{label}', (1.0, 0.03, 0.02) if on else (0.02, 1.0, 0.2), 1.6))
+        items.append(strip)
+        items += [placed('decor_bank', (-3.75, 0, face)), placed('decor_cabinet', (3.28, 0, face)),
+                  placed('decor_cabinet', (4.22, 0, face))]
+        items += [placed('laser_post_tall', (s * 1.1, 0, -3.0), yaw=0.0 if s < 0 else math.pi) for s in (-1, 1)]
+        items.append(placed('laser_header', (0, 0, -3.0), scale=(2.4, 1, 1)))
+        stage_only(items)
+
+        wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
+        floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
+        dark = plain_material('Preview_Run', (0.05, 0.055, 0.07))
+        lamp = glow_material('Preview_Lamp', (1.0, 0.95, 0.9), 2.2)
+        stand = [slab(-10, 10, -0.1, 0, -7.2, 7.2, floor), slab(-10, 10, 5, 5.1, -7.2, 7.2, wall),
+                 slab(-10, -1.2, 0, 5, -3.2, face, wall), slab(1.2, 10, 0, 5, -3.2, face, wall),
+                 slab(-1.2, 1.2, 3.2, 5, -3.2, face, wall), slab(-10, 10, 0, 5, -7.2, -6.8, wall),
+                 slab(-10.2, -9.8, 0, 5, -7.2, 7.2, wall), slab(9.8, 10.2, 0, 5, -7.2, 7.2, wall),
+                 slab(-9.6, 9.4, 4.38, 4.52, -2.72, -2.58, dark), slab(-9.6, 9.4, 4.19, 4.29, -2.69, -2.59, dark)]
+        for s in (-1, 1):
+            stand.append(slab(*sorted((s * 1.55, s * 9.8)), 2.43, 2.57, face, face + 0.045, dark))
+        stand += [slab(x - 1.2, x + 1.2, 4.944, 4.95, z - 0.6, z + 0.6, lamp) for x in (-6.667, 0, 6.667) for z in (-5, -1, 3)]
+        if on:
+            beam = glow_material('Preview_Laser', (1.0, 0.02, 0.02), 1.4)
+            stand += [slab(-1.0, 1.0, y - 0.008, y + 0.008, -3.01, -2.99, beam) for y in (0.3 * k for k in range(1, 11))]
+            stand += [slab(x - 0.006, x + 0.006, 0, 3.2, -3.01, -2.99, beam) for x in (0.3 * k for k in range(-3, 4))]
+        stand.append(area_lamp('preview_bounce', (0.95, 0.95, 1.0), 110, (0.0, 1.4, 2.5), 5.0, (0, 0.1, -1)))
+        shoot(out_dir, [(f'{name}_{label}', eye, target) for name, eye, target in VAULT_EYES])
+        for obj in (*stand, *items):
+            bpy.data.objects.remove(obj, do_unlink=True)
 
 
 def sun(name, energy, colour, toward, angle):
@@ -3108,6 +3343,7 @@ def main():
         window_views(preview, parts)
         dock_views(preview, parts)
         crane_views(preview, parts)
+        vault_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

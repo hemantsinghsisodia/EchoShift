@@ -23,6 +23,7 @@ import { CLOCK_PARTS, ClockView } from './ClockView.js';
 import { ControlRoomView, WINDOW_PARTS } from './ControlRoomView.js';
 import { HunterDockView, DOCK_PARTS } from './HunterDockView.js';
 import { CraneView, CRANE_PARTS } from './CraneView.js';
+import { VaultView, VAULT_PARTS } from './VaultView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -321,6 +322,12 @@ export class SceneView {
         const crane = new CraneView(this.sim, room, ctx);
         this.roomGroups[i].add(crane.group);
         this.views[i].push(crane);
+      }
+      // And a vault's frame and jaws round a laser doorway.
+      if (room.cfg.decor?.vault && VAULT_PARTS.every((name) => kit.has(name))) {
+        const vault = new VaultView(this.sim, room, ctx);
+        this.roomGroups[i].add(vault.group);
+        this.views[i].push(vault);
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);

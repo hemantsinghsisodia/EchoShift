@@ -414,8 +414,8 @@ describe('glow shader', () => {
       expect(vertexShader, key).toMatch(/vLabStatic = 0\.0;\s*#ifdef USE_INSTANCING\s*vLabStatic = 1\.0;\s*#endif/);
       for (const source of [vertexShader, fragmentShader]) expect(source, key).toContain('varying float vLabStatic;');
       expect(fragmentShader, key).toContain('mapped && n.y > 0.5 ? 1.0 : mix(exp(-1.4 * p.y)');
-      // Nothing below the floor, so the pits stay dark.
-      expect(fragmentShader, key).toContain('if (p.y < -0.05) return vec3(0.0);');
+      // Below the floor the map says nothing: the pits are lit by the coolant alone.
+      expect(fragmentShader, key).toContain('if (p.y < -0.05) light = coolLight(p, n, uGlowTime);');
     }
     expect(compile(mats.ceiling).vertexShader).not.toContain('vLabStatic');
   });

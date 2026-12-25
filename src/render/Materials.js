@@ -4,6 +4,7 @@ import { applyLineWiden, GROOVE_SOFT_PX, GROOVE_SHARP_PX } from './LineWiden.js'
 import { createLabUniforms } from './LabMap.js';
 import { GLOW_PARS, glowApply, applyGlow } from './GlowMap.js';
 import { LIGHT_PARS, PAINT, PAINT_LOSS, lightApply } from './LabLight.js';
+import { WEAR_PARS, SCUFF_ROUGH, SCUFF_TONE, createWearUniforms } from './FloorWear.js';
 import { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH, PLATE_GAP, createPlateLook, platePars, plateColor, PLATE_NORMAL } from './WallPlates.js';
 
 export { WALL_PANEL, WALL_CELL, POST_PITCH, POST_WIDTH };
@@ -221,11 +222,26 @@ const CONTACT_COLOR = {
 };
 
 /**
+ * Wear on the floor tops (see FloorWear): it is read along with the colour, ahead of the lighting, and `labWear` then
+ * roughens the surface and dims the lamps' reflection. The texture is read on every pixel of the floor's material, so
+ * that its mip level never breaks at an edge, and thrown away off the floor tops.
+ */
+const WEAR_COLOR = `
+        vec2 labWear = wearAt(vWPos.xz);
+        if (!(vWNorm.y > 0.5 && vWPos.y < 0.05)) labWear = vec2(0.0);
+        diffuseColor.rgb *= 1.0 - uWearLook.w * labWear.x - ${SCUFF_TONE.toFixed(3)} * labWear.y;`;
+/** After the surface's own roughness, from its map or its constant. */
+const WEAR_ROUGHNESS = `
+        roughnessFactor = clamp(roughnessFactor + uWearLook.x * labWear.x * roughnessFactor + ${SCUFF_ROUGH.toFixed(3)} * labWear.y, 0.04, 1.0);`;
+const WEAR_LAMP = ' * LAB_WEAR_SHINE';
+
+/**
  * The floor's reflection of the ceiling lamps, worked out from the lab map: follow the mirrored view ray up to the
  * ceiling and ask whether a lamp is there. Several weighted taps along the ray draw it out into the soft streak a
  * polished floor shows. It takes the place of the point lights' highlights, which were round white blobs no lamp could make.
+ * `gain` is a further GLSL factor on its brightness.
  */
-const LAMP_REFLECTION = `
+const lampReflection = (gain) => `
         #ifdef LAB_LOWER
           #define LAB_LAMP_WEIGHT 13.0
         #else
@@ -251,7 +267,7 @@ const LAMP_REFLECTION = `
             }
           }
           float fres = 0.08 + 0.92 * pow(1.0 - clamp(labV.y, 0.0, 1.0), 3.0);
-          outgoingLight += vec3(1.0, 0.95, 0.88) * labLamp * fres * 0.55 * uLampGain * uLampMirror;
+          outgoingLight += vec3(1.0, 0.95, 0.88) * labLamp * fres * 0.55 * uLampGain * uLampMirror${gain};
         }
         #include <opaque_fragment>`;
 
@@ -338,11 +354,13 @@ function patchPlates(shader, { maps, look, gap, decl, paint }) {
  * Options: `seamWidth` (m); `trim` 'wall' (plates in place of square panels, see WallPlates, with skirting, rail and
  * cornice; `seamDark` and `vary` then start the live look in userData.look) or 'base' (a bench's charcoal strip); `lab`
  * the lab map's uniforms, with `contact` 'floor', 'upright' or 'ceiling' saying how this surface is shaded by it (all
- * but the ceiling also take the coloured glow, see GlowMap); `direct` the share of the point lights' light it takes.
+ * but the ceiling also take the coloured glow, see GlowMap); `direct` the share of the point lights' light it takes;
+ * `wear` the floor wear's uniforms (see FloorWear), for square panels that lie flat.
  */
-export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, vary = 0.03, trim = null, lab = null, contact = null, direct = null } = {}) {
+export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.024, vary = 0.03, trim = null, lab = null, contact = null, direct = null, wear = null } = {}) {
   const plates = trim === 'wall';
   if (plates) mat.userData.look = createPlateLook(seamDark, vary);
+  if (wear) mat.userData.wear = wear;
   mat.onBeforeCompile = (shader) => {
     const maps = mat.userData.surfaceMaps;
     // Appended to the colour chunk, the common chunk and just before the material is assembled.
@@ -352,9 +370,10 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
     const glows = !!lab && (contact === 'floor' || contact === 'upright');
     // The painted shade asks the light's uniforms how far to step back, so it needs them even without the lab map.
     const light = lab || trim ? LIGHT_PARS : '';
-    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${light}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${highlight}\n${matte}`;
+    const decl = `${PANEL_FNS}\n${lab ? MAP_DECL : ''}\n${light}\n${glows ? `varying float vLabStatic;\n${GLOW_PARS}` : ''}\n${trim ? TRIM_DECL[trim] : ''}\n${wear ? WEAR_PARS : ''}\n${highlight}\n${matte}`;
     if (highlight) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', NO_HIGHLIGHT);
-    const paint = `${plates ? '' : seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}`;
+    const paint = `${plates ? '' : seamColor(seamWidth, seamDark)}${trim ? TRIM_COLOR[trim] : ''}${lab && contact ? CONTACT_COLOR[contact] : ''}${wear ? WEAR_COLOR : ''}`;
+    const worn = wear ? WEAR_ROUGHNESS : '';
     if (trim) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', plates ? WALL_STEEL_SURFACE : TRIM_SURFACE);
     if (direct) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', directScale(direct));
     if (lab) {
@@ -368,8 +387,9 @@ export function applyPanels(mat, sizeX, sizeY, seamDark = 0.6, { seamWidth = 0.0
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', hook);
     }
     // Ahead of the colour being written out, so it goes through the same ceiling as the rest.
-    if (lab && contact === 'floor') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', LAMP_REFLECTION);
+    if (lab && contact === 'floor') shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', lampReflection(wear ? WEAR_LAMP : ''));
     if (lab) Object.assign(shader.uniforms, lab);
+    if (wear) Object.assign(shader.uniforms, wear);
     shader.uniforms.uPanel = { value: new THREE.Vector2(sizeX, sizeY) };
     const varyings = `${PANEL_VARYINGS}${trim === 'wall' ? '\nvarying float vLabTop;' : ''}${trim === 'base' ? '\nvarying vec4 vLabBox;' : ''}${glows ? '\nvarying float vLabStatic;' : ''}`;
     const world = `${PANEL_WORLD}${trim === 'wall' ? CORNICE_VERTEX : ''}${trim === 'base' ? BOX_VERTEX : ''}${glows ? STATIC_VERTEX : ''}`;
@@ -396,7 +416,7 @@ ${decl}`)
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * (0.92 + 0.16 * hsh) + seam * 0.3, 0.05, 1.0);`,
+        roughnessFactor = clamp(roughnessFactor * (0.92 + 0.16 * hsh) + seam * 0.3, 0.05, 1.0);${worn}`,
         );
       return;
     }
@@ -497,13 +517,13 @@ ${decl}`)
           roughnessFactor = clamp(roughnessFactor * 0.88, 0.04, 1.0);
         #else
           roughnessFactor = clamp(roughnessFactor * textureGrad(uOrm, tuv, tGx, tGy).g, 0.04, 1.0);
-        #endif`,
+        #endif${worn}`,
       );
     // The metalness channel of the ORM map is 1 everywhere and there is no emissive map, so neither is read.
   };
   mat.customProgramCacheKey = () =>
     `panels-${sizeX}-${sizeY}-${seamDark}-${seamWidth}-${vary}-${trim ? `trim-${trim}-` : ''}${plates ? 'plates-' : ''}${lab ? `${contact}-` : ''}` +
-    `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${mat.userData.surfaceMaps ? 'tex15' : 'flat8'}`;
+    `${direct ? `${direct.diffuse}-${direct.specular}-` : ''}${wear ? 'wear-' : ''}${mat.userData.surfaceMaps ? 'tex15' : 'flat8'}`;
   return mat;
 }
 
@@ -628,10 +648,10 @@ export function createMaterials(tier = null) {
   const lab = createLabUniforms();
   // Coats are thin: a strong one on a pale surface mirrors the ceiling lamps as harsh white slabs.
   const m = {
-    // Polished grey floor. No highlights from the point lights: its lamp reflections come from the lab map.
+    // Polished grey floor, unevenly worn. No highlights from the point lights: its lamp reflections come from the lab map.
     floor: applyPanels(
       surface('floor', lit({ metalness: 0.05, roughness: 0.36, envMapIntensity: 0.5 }, { clearcoat: 0.2, clearcoatRoughness: 0.15 })),
-      2, 2, 0.6, { seamWidth: 0.018, lab, contact: 'floor', direct: { diffuse: 0.75, specular: 0 } },
+      2, 2, 0.6, { seamWidth: 0.018, lab, contact: 'floor', direct: { diffuse: 0.75, specular: 0 }, wear: createWearUniforms() },
     ),
     // Warm off-white ceramic plates (WallPlates). Matte, and lit mostly from all around: the point lights alone made hot spots.
     wall: applyPanels(

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COLORS, HUNTER } from '../core/config.js';
 import { lineWidenShared } from './LineWiden.js';
 import { NO_REFLECTION_LAYER } from './FloorReflector.js';
+import { energyShared } from './EnergyMaterials.js';
 import { CORE_HEIGHT, HUNTER_PART } from './HunterModel.js';
 
 /**
@@ -13,6 +14,20 @@ import { CORE_HEIGHT, HUNTER_PART } from './HunterModel.js';
 const LENS_RADIUS = 0.046;
 /** The slit is drawn at least this wide (half, in pixels), so that it stays one steady line across a room. */
 const SLIT_PIXELS = 0.8;
+
+/**
+ * The rim: the room's light caught edge-on, so that the dark body has an outline. `strength` is what the very edge gives
+ * off, `power` how fast that thins toward the face (high: the blades are flat, and a wide rim would grey them all over),
+ * `above` how much less the underside catches than the top, where the lamps are, and `cool` its colour before it heats up.
+ */
+export const HUNTER_RIM = { strength: 1.0, power: 8.0, above: 0.65, cool: [0.8, 0.88, 1.0] };
+
+/** The rim of a surface seen at `facing` (1 face on, 0 edge on) whose normal points `up` (-1 to 1). As the shader. */
+export function rimAt(facing, up, { strength, power, above } = HUNTER_RIM) {
+  const edge = Math.max(0, 1 - facing) ** power;
+  const top = Math.min(1, Math.max(0, up * 0.5 + 0.5));
+  return strength * edge * (1 - above + above * top);
+}
 
 const float = (x) => x.toFixed(4);
 const RED = new THREE.Color(COLORS.red);
@@ -44,6 +59,8 @@ const FRAGMENT_PARS = /* glsl */ `#include <common>
 uniform float uHeat;
 uniform float uOpen;
 uniform float uTime;
+uniform vec3 uRim;
+uniform float uPower;
 varying vec3 vPaint;
 varying vec3 vBind;
 varying float vFold;`;
@@ -62,6 +79,7 @@ diffuseColor.rgb = hBase * vPaint.r;`;
 /**
  * The glow. Edges and slit are red with a paler heart where they face the viewer; the lens goes from dull red to white
  * with a red rim; the plates catch the red light baked beside every edge. The shutters' share dies as they fold away.
+ * Plates, edges and steel also give off the rim (see HUNTER_RIM). It is emission, so the lab's glow does not tint it.
  */
 const GLOW = /* glsl */ `#include <emissivemap_fragment>
 {
@@ -86,6 +104,12 @@ const GLOW = /* glsl */ `#include <emissivemap_fragment>
     float near = vPaint.g * vPaint.g;
     near *= near;
     totalEmissiveRadiance = red * near * (0.04 + 0.6 * uHeat) * fold;
+    // The rim, as rimAt. It turns red with the heat, and dies with the lamps it comes from.
+    float facing = abs(dot(normal, normalize(vViewPosition)));
+    float up = transformNormalByInverseViewMatrix(normal, viewMatrix).y;
+    float rim = uRim.x * pow(clamp(1.0 - facing, 0.0, 1.0), uRim.y) * mix(1.0 - uRim.z, 1.0, clamp(up * 0.5 + 0.5, 0.0, 1.0));
+    vec3 rimColour = mix(vec3(${HUNTER_RIM.cool.map(float).join(', ')}), red, clamp(0.75 * uHeat, 0.0, 1.0));
+    totalEmissiveRadiance += rimColour * rim * vPaint.r * uPower * uPower;
   }
 }`;
 
@@ -99,7 +123,14 @@ if (hPart == ${HUNTER_PART.glow}) {
 
 /** The one material of the whole model. Bind it to the lab environment: its reflections fail with the lab's power. */
 export function createHunterMaterial() {
-  const uniforms = { uHeat: { value: 0.3 }, uOpen: { value: 0 }, uTime: { value: 0 } };
+  const uniforms = {
+    uHeat: { value: 0.3 },
+    uOpen: { value: 0 },
+    uTime: { value: 0 },
+    uRim: { value: new THREE.Vector3(HUNTER_RIM.strength, HUNTER_RIM.power, HUNTER_RIM.above) },
+    // The lab's own power, shared with the energy materials.
+    uPower: energyShared.uPower,
+  };
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.42,
@@ -120,7 +151,7 @@ export function createHunterMaterial() {
       .replace('#include <emissivemap_fragment>', GLOW)
       .replace('#include <aomap_fragment>', SHADE);
   };
-  material.customProgramCacheKey = () => 'hunter-v1';
+  material.customProgramCacheKey = () => 'hunter-v2';
   return { material, uniforms };
 }
 

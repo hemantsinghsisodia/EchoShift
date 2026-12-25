@@ -3,6 +3,7 @@ import { COLORS, PLAYER, TICK_RATE } from '../core/config.js';
 import { createMaterials, useSurfaceMaps, setPanelDetail } from './Materials.js';
 import { createGeometries } from './Geometries.js';
 import { buildLabGeometry } from './RoomBuilder.js';
+import { setCoolantDetail } from './Coolant.js';
 import { LightRig } from './LightRig.js';
 import { Particles } from './Particles.js';
 import { CameraShake } from './CameraShake.js';
@@ -60,6 +61,7 @@ export class SceneView {
     this.geos = createGeometries();
 
     this.lab = buildLabGeometry(sim, this.mats, this.geos);
+    setCoolantDetail(this.lab.pitMat, renderer.tier);
     this.mats.lab.uLampMirror.value = renderer.tier.planarFloor ? 0 : 1;
     this.scene.add(this.lab.group);
     this.glowMap = new GlowMap(sim.rooms, this.mats.lab);
@@ -226,6 +228,7 @@ export class SceneView {
   /** Live tier change: shadow-casting key lights on/off and shadow map size (the spot pool itself is boot-only), lit dust. */
   applyTier(tier) {
     setPanelDetail(this.mats, tier);
+    setCoolantDetail(this.lab.pitMat, tier);
     this.mats.lab.uLampMirror.value = tier.planarFloor ? 0 : 1;
     this.renderer.setShadows(this.lightRig.applyTier(tier) > 0);
     this.particles.setLit(tier.atmosphere);
@@ -372,7 +375,6 @@ export class SceneView {
     this.endingFx.update(dt, time, ending ? this.sim.endingTick / TICK_RATE : null, this.sim.room.kind === 'escape');
     // God rays die with the lab's power (the reactor's rays go out as the lights fail).
     this.renderer.post.godRayPower = Math.max(0, this.lightRig.power) * (1 - this.lightRig.emergency);
-    this.lab.pitMat.uniforms.uTime.value = time;
     this.decor?.update(time);
     this.renderer.render(dt);
   }

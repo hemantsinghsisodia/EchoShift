@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { COLORS } from '../core/config.js';
+import { COOLANT_PARS } from './Coolant.js';
+import { energyShared } from './EnergyMaterials.js';
 import { nodeColour } from './EnergyViews.js';
 import { LIGHT_PARS, lightApply } from './LabLight.js';
 import { accentColors, dataTexture } from './ViewParts.js';
@@ -183,6 +185,8 @@ export function createGlowUniforms() {
     uGlowXform: { value: new THREE.Vector4(0, 0, 1, 1) },
     /** Added light, tint, and the lab's power (EndingFX). */
     uGlowLook: { value: new THREE.Vector3(GLOW_ADD, GLOW_TINT, 1) },
+    /** The energy materials' own clock, for the coolant's ripples. */
+    uGlowTime: energyShared.uTime,
   };
 }
 
@@ -341,17 +345,22 @@ export class GlowMap {
 
 /**
  * For a fragment shader, after `#include <common>`. Upright faces read a step out from themselves, clear of the dark
- * texels inside their own wall. Tall light holds to above the doors; low light dies away a metre or so up.
+ * texels inside their own wall. Tall light holds to above the doors; low light dies away a metre or so up. Below the
+ * floor the map says nothing: there is only the coolant's light, from under the surface itself.
  * `mapped`: part of the static lab. Its level faces are what the map was worked out on, so they take it whole.
  */
 export const GLOW_PARS = /* glsl */ `uniform sampler2D uGlowMap;
 uniform vec4 uGlowXform;
 uniform vec3 uGlowLook;
+uniform float uGlowTime;
+${COOLANT_PARS}
 vec3 labGlow(vec3 p, vec3 n, bool mapped) {
-  if (p.y < -0.05) return vec3(0.0);
   vec4 g = texture2D(uGlowMap, (p.xz + (abs(n.y) < 0.5 ? n.xz * 0.3 : vec2(0.0)) - uGlowXform.xy) * uGlowXform.zw);
   float fade = mapped && n.y > 0.5 ? 1.0 : mix(exp(-1.4 * p.y), 1.0 - smoothstep(2.4, 4.2, p.y), g.a);
-  return g.rgb * g.rgb * fade * uGlowLook.z;
+  vec3 light = g.rgb * g.rgb * fade;
+  // No early return here: the Windows shader compiler warns about one that hands back another function's result.
+  if (p.y < -0.05) light = coolLight(p, n, uGlowTime);
+  return light * uGlowLook.z;
 }`;
 
 /**
@@ -384,7 +393,7 @@ const WORLD = `#include <worldpos_vertex>
         vGlowNorm = normalize(mat3(modelMatrix) * glowNorm);`;
 
 /** The uniforms of the glow and of the baked light (see createLabUniforms). */
-const LIT_UNIFORMS = ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uLightMap', 'uLightXform', 'uLightLook', 'uLightOn', 'uLightPaint', 'uLightPaint2', 'uLabRoom', 'uLabRoomH'];
+const LIT_UNIFORMS = ['uGlowMap', 'uGlowXform', 'uGlowLook', 'uGlowTime', 'uLightMap', 'uLightXform', 'uLightLook', 'uLightOn', 'uLightPaint', 'uLightPaint2', 'uLabRoom', 'uLabRoomH'];
 
 /**
  * Gives a lit material that is not a panel (kit parts, metals, doors, the Hunter) the glow and the baked light, with its

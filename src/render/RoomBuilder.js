@@ -9,6 +9,7 @@ import { accentColors } from './ViewParts.js';
 import { buildWallSteel } from './WallSteel.js';
 import { labAreas } from './RoomTrim.js';
 import { contactBoxes } from './LabDecor.js';
+import { COOLANT_Y, createCoolantMaterial } from './Coolant.js';
 
 /** Lamp strength multiplier for the escape chamber. Below 1: it is small, so its walls sit close to the lamps. */
 const ESCAPE_LIGHT_GAIN = 0.55;
@@ -80,30 +81,6 @@ function makeSign(lines, accent = '#2a6cff') {
   return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0 });
 }
 
-const pitMaterial = () =>
-  new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: /* glsl */ `
-      varying vec3 vW;
-      void main() {
-        vec4 w = modelMatrix * vec4(position, 1.0);
-        vW = w.xyz;
-        gl_Position = projectionMatrix * viewMatrix * w;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      varying vec3 vW;
-      void main() {
-        vec2 g = abs(fract(vW.xz * 0.8) - 0.5);
-        float line = smoothstep(0.44, 0.5, max(g.x, g.y));
-        float pulse = 0.6 + 0.4 * sin(uTime * 2.0 + vW.x * 0.3 + vW.z * 0.2);
-        vec3 c = vec3(1.0, 0.08, 0.16) * (0.08 + line * 2.2 * pulse);
-        gl_FragColor = vec4(c, 1.0);
-      }
-    `,
-  });
-
 /** A flush ceiling lamp: the frame goes into the `fixtures` batch, the glowing face just below it into `lamps`. */
 function addLamp(fixtures, lamps, ceilingY, { x, z, w, d }) {
   const under = ceilingY - FRAME_DEPTH;
@@ -115,7 +92,8 @@ function addLamp(fixtures, lamps, ceilingY, { x, z, w, d }) {
 
 /**
  * Builds all static lab geometry as a handful of instanced draw calls:
- * floors, walls, blocks, ceilings, lamps and edge strips; plus signs, pits and the escape chamber's exit beam.
+ * floors, walls, blocks, ceilings, lamps and edge strips; plus signs, the coolant in the pits and the escape chamber's
+ * exit beam.
  * Returns per-room light anchor positions for the LightRig.
  */
 export function buildLabGeometry(sim, mats, geos) {
@@ -129,7 +107,7 @@ export function buildLabGeometry(sim, mats, geos) {
   const lamps = new InstanceBatch();
   const glass = new InstanceBatch();
   const roomInfo = [];
-  const pitMat = pitMaterial();
+  const pitMat = createCoolantMaterial(mats.lab);
   // Light shafts would fog a bright room; only the escape chamber keeps one (its exit beam, with its own material).
   const coneMats = {};
 
@@ -166,7 +144,9 @@ export function buildLabGeometry(sim, mats, geos) {
       const mesh = new THREE.Mesh(geos.plane, pitMat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.scale.set(p.max[0] - p.min[0], p.max[2] - p.min[2], 1);
-      mesh.position.set((p.min[0] + p.max[0]) / 2, -5.8, (p.min[2] + p.max[2]) / 2);
+      mesh.position.set((p.min[0] + p.max[0]) / 2, COOLANT_Y, (p.min[2] + p.max[2]) / 2);
+      // The floor's mirrored view is clipped at floor level: it can never see down here.
+      mesh.layers.set(NO_REFLECTION_LAYER);
       group.add(mesh);
       const t = 0.2;
       walls.add(p.min[0], -6, p.min[2] - t, p.max[0], -0.5, p.min[2]);

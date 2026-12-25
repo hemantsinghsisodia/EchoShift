@@ -227,12 +227,16 @@ export function applyFloorReflection(material, reflector, { softGrooves = true }
             pale += min(w, 0.9) * TAP_WEIGHT[i];
             hued += min(c - w, vec3(2.5)) * TAP_WEIGHT[i];
           }
+          #ifdef LAB_WEAR_SHINE
+            // Dull patches and scuffs break the mirror image up, as they do the lamps' reflection on the other tiers.
+            gloss *= LAB_WEAR_SHINE;
+          #endif
           outgoingLight += (pale * uReflLook.x + hued * uReflLook.y) * fres * gloss * edge * step(0.0, rp.w);
         }
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl7${softGrooves ? 's' : ''}`;
+  material.customProgramCacheKey = () => `${previousKey ? previousKey() : ''}-floorRefl8${softGrooves ? 's' : ''}`;
   material.needsUpdate = true;
   return material;
 }

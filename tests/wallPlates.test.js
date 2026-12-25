@@ -185,9 +185,9 @@ describe('the other panel surfaces', () => {
   const WALL_ONLY = ['labSeamU', 'labSeamY', 'labHash', 'uPlateEdge', 'uPlateFinish', 'labBolt', 'labTilt', 'labSteel', 'labPlate'];
 
   it('compile as they did before the plates, and the block still takes the wall maps', () => {
-    // The program keys as they were before the wall changed.
+    // The program keys as they were before the wall changed (the floor's has since gained its wear).
     const keys = {
-      floor: 'panels-2-2-0.6-0.018-0.03-floor-0.75-0-',
+      floor: 'panels-2-2-0.6-0.018-0.03-floor-0.75-0-wear-',
       ceiling: 'panels-2.5-2.5-0.45-0.026-0.03-ceiling-0.06-0.06-',
       block: 'panels-1.1-1.1-0.5-0.014-0.03-trim-base-upright-0.6-0.15-',
     };

@@ -20,7 +20,8 @@ export default {
   maxEchoes: 1,
   abilities: ['swap', 'freeze'],
   accent: 'purple',
-  decor: { theme: 'security' },
+  // The clock over the laser cage goes round once an Echo cycle (ClockView): `at` along the wall, `y` its middle.
+  decor: { theme: 'security', clock: { wall: 'west', at: 1.5, y: 3.72 } },
   walls: [
     ...wallX(-2, -9, 9, [[6, 2.4]]),
     ...wallX(-5, -9, 9, [[6, 2.4]]),

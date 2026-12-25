@@ -1851,6 +1851,68 @@ def decor_ceiling_vent(g):
             stud(g, (x, -0.032, z), '-y', r=0.018, h=0.008)
 
 
+# ---- wall clock -----------------------------------------------------------------------------------------------------
+# Room 4's (ClockView): origin at its middle, on the wall plane. The hand goes clockwise, as seen from the front, once an
+# Echo cycle; 0 s is at the top.
+
+CLOCK_SEG = 36
+CLOCK_SECONDS = 15  # CYCLE_SECONDS in src/core/config.js
+CLOCK_DIAL_Z = 0.095
+CLOCK_PRINT_Z = CLOCK_DIAL_Z + 0.002  # marks, band and plate, clear of the dial
+
+
+def clock_spot(seconds, r):
+    """(x, y) on the dial `seconds` round from the top, `r` out from the middle."""
+    a = seconds / CLOCK_SECONDS * 2 * math.pi
+    return (r * math.sin(a), r * math.cos(a))
+
+
+@part('clock_case', ground='wall')
+def clock_case(g):
+    # A chronometer, outside in: charcoal body, brass bezel, a channel the light sits in, the dial sunk under its lip.
+    lathe(g, 'metal', [(1.1, 0), (1.1, 0.088), (1.066, 0.12), (1.018, 0.12)], CLOCK_SEG, axis='z', smooth=40)
+    lathe(g, 'brass', [(1.018, 0.12), (1.0, 0.145), (0.952, 0.147), (0.93, 0.122)], CLOCK_SEG, axis='z', smooth=40)
+    lathe(g, 'metal', [(0.93, 0.122), (0.93, 0.08), (0.8, 0.08), (0.8, 0.108), (0.782, 0.108), (0.77, CLOCK_DIAL_Z)],
+          CLOCK_SEG, axis='z', smooth=30)
+    lathe(g, 'paint', [(0.77, CLOCK_DIAL_Z), (0, CLOCK_DIAL_Z)], CLOCK_SEG, axis='z')
+    for k in range(12):
+        x, y = clock_spot(k * CLOCK_SECONDS / 12, 0.977)
+        stud(g, (x, y, 0.1455), 'z', r=0.022, h=0.011, mat='steel')
+    # A mark a second, the fives long and thick.
+    for s in range(CLOCK_SECONDS):
+        inner, width = (0.54, 0.066) if s % 5 == 0 else (0.62, 0.038)
+        trace(g, 'metal', [clock_spot(s, inner), clock_spot(s, 0.7)], width, CLOCK_PRINT_Z)
+    # The last three seconds, banded along the dial's edge.
+    for i in range(8):
+        a, b = 12 + 3 * i / 8, 12 + 3 * (i + 1) / 8
+        corners = [(*clock_spot(t, r), CLOCK_PRINT_Z) for t, r in ((a, 0.712), (b, 0.712), (b, 0.766), (a, 0.766))]
+        quad(g, 'orange', *corners, (0, 0, 1))
+    # The seat of the hand's boss, and the maker's plate low on the dial.
+    lathe(g, 'brass', [(0.115, CLOCK_DIAL_Z), (0.1, 0.108), (0, 0.108)], 12, axis='z', smooth=40)
+    panel(g, 'metal', 0, -0.35, 0.23, 0.085, CLOCK_PRINT_Z)
+    panel(g, 'brass', 0, -0.35, 0.15, 0.016, CLOCK_PRINT_Z + 0.002)
+    # Four steel clamps over the rim.
+    for k in range(4):
+        with g.frame(Matrix.Rotation(math.pi / 4 + k * math.pi / 2, 4, 'Z')):
+            box(g, 'steel', -0.05, 0.05, 1.028, 1.094, 0.08, 0.134, bevel=0, skip={'-z'})
+            stud(g, (0, 1.061, 0.134), 'z', r=0.02, h=0.009)
+
+
+@part('clock_hand')
+def clock_hand(g):
+    # Pointing at the top; the game turns it about z. Bold enough to read across the room, with a short tail.
+    outline = [(-0.075, -0.25), (0.075, -0.25), (0.085, -0.185), (0.045, -0.115), (0.062, 0.03), (0.028, 0.66),
+               (0, 0.7), (-0.028, 0.66), (-0.062, 0.03), (-0.045, -0.115), (-0.085, -0.185)]
+    prism(g, 'metal', outline, 'z', 0.112, 0.126, bevel=0.004, skip={'cap0'})
+    lathe(g, 'brass', [(0.088, 0.125), (0.081, 0.141), (0.05, 0.149), (0, 0.151)], 16, axis='z', smooth=60)
+
+
+@part('clock_ring_state')
+def clock_ring_state(g):
+    # Flat in the channel, proud of its floor. The game lights the share of the cycle still to come.
+    lathe(g, 'state', [(0.914, 0.091), (0.816, 0.091)], 2 * CLOCK_SEG, axis='z')
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2003,10 +2065,13 @@ def check_budgets(tris):
         ('decor_cabinet', tris['decor_cabinet'], 900),
         ('decor_bench_unit', tris['decor_bench_unit'], 900),
         ('trim_roundel', tris['trim_roundel'], 480),
+        ('clock_case', tris['clock_case'], 1100),
+        ('clock_hand', tris['clock_hand'], 200),
+        ('clock_ring_state', tris['clock_ring_state'], 200),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel', 'reactor_')
+               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -2060,7 +2125,8 @@ def orb_material():
     return mat
 
 
-def game_matrix(offset=(0, 0, 0), yaw=0.0, at=(0, 0, 0), tilt=0.0, spin=0.0, lean=0.0, scale=(1, 1, 1), flip=False):
+def game_matrix(offset=(0, 0, 0), yaw=0.0, at=(0, 0, 0), tilt=0.0, spin=0.0, lean=0.0, scale=(1, 1, 1), flip=False,
+                turn=0.0):
     """Blender world matrix for a part placed in an assembly, from game-space numbers."""
     m = Matrix.Translation(blender(Vector(offset))) @ Matrix.Rotation(yaw, 4, 'Z')
     if flip:
@@ -2068,6 +2134,8 @@ def game_matrix(offset=(0, 0, 0), yaw=0.0, at=(0, 0, 0), tilt=0.0, spin=0.0, lea
     m = m @ Matrix.Translation(blender(Vector(at))) @ Matrix.Rotation(tilt, 4, 'X')
     # spin is about the part's own up axis (game y = Blender z), lean about its own x.
     m = m @ Matrix.Rotation(spin, 4, 'Z') @ Matrix.Rotation(lean, 4, 'X')
+    # turn is clockwise as seen from the front (a clock's hand).
+    m = m @ Matrix.Rotation(turn, 4, 'Y')
     return m @ Matrix.Diagonal((scale[0], scale[2], scale[1], 1))
 
 
@@ -2096,8 +2164,11 @@ def assemblies():
                                (('reactor_ring_inner', 'reactor_ring_inner_state'), 33, 250)):
         stand = {'offset': (0, 4.45, 0), 'spin': math.radians(swing), 'lean': math.radians(tilt - 90)}
         reactor += [(name, stand) for name in names]
+    # The wall clock ten seconds into a cycle, its light run down to the hand.
+    clock = [('clock_case', {}), ('clock_hand', {'turn': 2 * turn * 10 / CLOCK_SECONDS}), ('clock_ring_state', {})]
     objects = [(door, -28, 14), (plate, 18, 32), (switch, 30, 30), (low, -30, 22), (node, 0, 14), (button, 30, 30),
-               (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30), (reactor, 30, 6)]
+               (frame, 24, 14), (furnace, 28, 36), (deck, 30, 30), (reactor, 30, 6),
+               (clock, 24, 10)]
 
     def single(name, az=30, el=20, extra=None, **kw):
         return ([(name, kw)] + (extra or []), az, el)

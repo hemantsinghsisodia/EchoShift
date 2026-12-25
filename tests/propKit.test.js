@@ -21,6 +21,7 @@ const PUZZLE_NODES = [
   'trim_roundel', 'trim_stud', 'trim_bracket',
   'reactor_ring_outer', 'reactor_ring_outer_state', 'reactor_ring_mid', 'reactor_ring_inner', 'reactor_ring_inner_state',
   'reactor_crown',
+  'clock_case', 'clock_hand', 'clock_ring_state',
 ];
 
 const PROP_NODES = [

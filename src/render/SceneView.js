@@ -19,6 +19,7 @@ import { buildDecor } from './LabDecor.js';
 import { buildTrim } from './RoomTrim.js';
 import { createKitMaterial, createPropKit } from './PropKit.js';
 import { createReactorMaterial } from './ReactorView.js';
+import { CLOCK_PARTS, ClockView } from './ClockView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -290,6 +291,12 @@ export class SceneView {
         this.roomGroups[i].add(view.group);
         this.views[i][this.views[i].indexOf(old)] = view;
         old.dispose?.();
+      }
+      // A wall clock is no object's view: it joins its room's, to be updated and hidden with them.
+      if (room.cfg.decor?.clock && CLOCK_PARTS.every((name) => kit.has(name))) {
+        const clock = new ClockView(this.sim, room, ctx);
+        this.roomGroups[i].add(clock.group);
+        this.views[i].push(clock);
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);

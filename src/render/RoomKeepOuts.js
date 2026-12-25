@@ -1,4 +1,5 @@
 import { conduitRoutes, CONDUIT_WIDTH } from './Conduits.js';
+import { clockBox } from './ClockView.js';
 import { DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -16,8 +17,8 @@ export function signAt({ cfg, kind, h }) {
 }
 
 /**
- * Doors, the sign, puzzle objects and pits, as boxes `{ min, max }` in world metres. A pit's is marked `only: 'skirt'`,
- * as the wall above it carries on.
+ * Doors, the sign, the clock, puzzle objects and pits, as boxes `{ min, max }` in world metres. A pit's is marked
+ * `only: 'skirt'`, as the wall above it carries on.
  */
 export function fixedKeepOuts(room) {
   const { cfg, origin } = room;
@@ -32,6 +33,8 @@ export function fixedKeepOuts(room) {
   if (room.kind !== 'escape') add(exitX - opening, 0, -hd - 0.45, exitX + opening, DOOR_HEIGHT, -hd + 0.45);
   const sign = signAt(room);
   add(sign.x - 1.2, sign.y - 0.3, -hd + 0.2, sign.x + 1.2, sign.y + 0.3, -hd + 0.25);
+  const clock = clockBox(room);
+  if (clock) add(...clock.min, ...clock.max);
 
   for (const o of cfg.objects ?? []) {
     if (o.min && o.max) {

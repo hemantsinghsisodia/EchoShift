@@ -2,6 +2,7 @@ import { faces, wallSteel } from './WallSteel.js';
 import { cellHash, WALL_CELL, WALL_PANEL } from './WallPlates.js';
 import { ceilingPanels } from './CeilingPanels.js';
 import { conduitBoxes, fixedArea, signAt, DOOR_HEIGHT } from './RoomKeepOuts.js';
+import { clockBox } from './ClockView.js';
 import { PLAYER, WALL_THICKNESS, DOOR_WIDTH } from '../core/config.js';
 
 /**
@@ -137,6 +138,9 @@ function objectZones(cfg) {
     });
 }
 
+/** The wall clock's box (see ClockView), in a room that has one. */
+const clockZone = (room) => [clockBox(room)].filter(Boolean);
+
 /** Everything a piece against a wall keeps out of, room-local. */
 function keepZones(room) {
   const { cfg, origin } = room;
@@ -182,6 +186,7 @@ function keepZones(room) {
   }
   const sign = signAt(room);
   add(sign.x - 1.35, sign.y - 0.42, -hd, sign.x + 1.35, sign.y + 0.42, -hd + 0.6);
+  out.push(...clockZone(room));
   // The exit wall stays calm around the door and its roundels; the escape chamber's altogether, under its sign.
   if (room.kind === 'escape') add(-hw, 0, -hd, hw, room.h, -hd + 0.6);
   else add((cfg.exitX ?? 0) - EXIT_CALM, 0, -hd, (cfg.exitX ?? 0) + EXIT_CALM, 3.8, -hd + 0.6);
@@ -452,7 +457,7 @@ function runChains(room, planes, solids, theme, rng) {
   const h = room.h;
   const sign = signAt(room);
   const signed = box(sign.x - 1.35, sign.y - 0.42, -hd, sign.x + 1.35, sign.y + 0.42, -hd + 0.6);
-  const spansOf = (plane) => clearSpans(room, plane, h - RUN_BAND[0], h - RUN_BAND[1], 0.3, [...solids, signed, ...objectZones(room.cfg)]).filter(([a, b]) => b - a >= RUN_MIN);
+  const spansOf = (plane) => clearSpans(room, plane, h - RUN_BAND[0], h - RUN_BAND[1], 0.3, [...solids, signed, ...clockZone(room), ...objectZones(room.cfg)]).filter(([a, b]) => b - a >= RUN_MIN);
 
   const sides = planes
     .filter((p) => p.n[0] && Math.abs(Math.abs(p.at) - hw) < 1e-6)
@@ -550,6 +555,8 @@ function planTrays(room, placed, chains, catalog) {
   const blockers = [
     ...[...room.geometry.walls, ...room.geometry.glass].map((b) => toLocal(room, b)),
     ...room.geometry.blocks.map((b) => toLocal(room, b)).filter((b) => b.max[1] + HEAD_REACH > y - 0.1).map((b) => box(b.min[0] - 0.4, 0, b.min[2] - 0.4, b.max[0] + 0.4, room.h, b.max[2] + 0.4)),
+    // The clock's stretch of wall, up to the ceiling: a tray meeting it higher up could drop its cables through it.
+    ...clockZone(room).map((b) => box(b.min[0], 0, b.min[2], b.max[0], room.h, b.max[2])),
   ];
   const onRun = (face) => chains.some((c) => c.legs.some((l) => samePlane(l, face)));
   const drops = placed.filter((p) => BIG_GROUPS[p.name].drops && !onRun(p.face));

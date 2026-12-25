@@ -22,6 +22,7 @@ import { createReactorMaterial } from './ReactorView.js';
 import { CLOCK_PARTS, ClockView } from './ClockView.js';
 import { ControlRoomView, WINDOW_PARTS } from './ControlRoomView.js';
 import { HunterDockView, DOCK_PARTS } from './HunterDockView.js';
+import { CraneView, CRANE_PARTS } from './CraneView.js';
 import { HunterView } from './HunterView.js';
 import { coneShared } from './LightCones.js';
 import { createGodRayMesh, pickGodRaySource } from './GodRaySources.js';
@@ -314,6 +315,12 @@ export class SceneView {
         applyGlow(dock.material, ctx.mats.lab);
         this.roomGroups[i].add(dock.group);
         this.views[i].push(dock);
+      }
+      // And a crane under the ceiling.
+      if (room.cfg.decor?.crane && CRANE_PARTS.every((name) => kit.has(name))) {
+        const crane = new CraneView(this.sim, room, ctx);
+        this.roomGroups[i].add(crane.group);
+        this.views[i].push(crane);
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);

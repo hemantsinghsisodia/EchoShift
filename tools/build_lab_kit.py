@@ -2319,6 +2319,122 @@ def dock_shell(g):
         digits(g, number, cx - 0.015, 0.796, z + 0.004)
 
 
+# ---- crane ------------------------------------------------------------------------------------------------------------
+# Room 2's monorail hoist (CraneView). The beam runs along z; its origin is on its axis, at the ceiling, half way along.
+# The trolley and the load have the swing's pivot under the trolley as theirs, x across the beam. All of it is seen from
+# below, so what faces the ceiling is left open.
+
+CRANE_PIVOT = 4.4  # CRANE.pivot in src/render/CraneView.js
+CRANE_HALF_BEAM = 5.3  # half of CRANE.beam.length
+CRANE_BEAM = (-0.38, -0.14)  # the beam's underside and top below the ceiling: 4.62 and 4.86 m over the floor
+FLANGE_HW, FLANGE_T, WEB_HW = 0.08, 0.025, 0.015
+WHEEL_Y = 0.29  # the trolley's axles, over the pivot: the wheels stand on the lower flange
+PALLET = (-1.11, -1.035)  # CRANE.pallet's underside and top, from the pivot
+SLING = (0.54, 0.46)  # where the slings come down to the pallet, just outside the crate however it is turned
+
+
+@part('crane_rail', ground='ceiling')
+def crane_rail(g):
+    low, high = CRANE_BEAM
+    end = CRANE_HALF_BEAM - 0.02
+    profile = [(-FLANGE_HW, low), (FLANGE_HW, low), (FLANGE_HW, low + FLANGE_T), (WEB_HW, low + FLANGE_T),
+               (WEB_HW, high - FLANGE_T), (FLANGE_HW, high - FLANGE_T), (FLANGE_HW, high), (-FLANGE_HW, high),
+               (-FLANGE_HW, high - FLANGE_T), (-WEB_HW, high - FLANGE_T), (-WEB_HW, low + FLANGE_T),
+               (-FLANGE_HW, low + FLANGE_T)]
+    # An I-beam between its end plates. What only the ceiling could see of it is not drawn.
+    prism(g, 'metal', profile, 'z', -end, end, bevel=0, skip={'cap0', 'cap1', 's2', 's6', 's10'})
+    for s in (-1, 1):
+        # A plate bolted to each wall, under the cornice and over the pipes, and a fin under the beam's end.
+        box(g, 'metal', -0.13, 0.13, -0.44, -0.13, *sorted((s * end, s * CRANE_HALF_BEAM)), bevel=0,
+            skip={'+z' if s > 0 else '-z'})
+        for x in (-0.1, 0.1):
+            for y in (-0.415, -0.155):
+                stud(g, (x, y, s * end), '-z' if s > 0 else 'z', r=0.02, h=0.012)
+        prism(g, 'metal', [(s * end, low), (s * (end - 0.16), low), (s * end, -0.44)], 'x', -0.012, 0.012, bevel=0)
+        # End stops on the lower flange, as high as the axles.
+        stop = s * (CRANE_HALF_BEAM - 0.4)
+        box(g, 'brass', -0.075, 0.075, low + FLANGE_T, low + 0.07, stop - 0.03, stop + 0.03, bevel=0, skip={'-y'})
+    # Four hangers: a plate on the ceiling, two rods and a clamp over the top flange.
+    for z in (-3.7, -1.3, 1.1, 3.5):
+        box(g, 'steel', -0.1, 0.1, -0.014, 0, z - 0.07, z + 0.07, bevel=0, skip={'+y'})
+        for x in (-0.055, 0.055):
+            tube(g, 'steel', [(x, -0.014, z), (x, high + 0.012, z)], 0.011, 3, caps=False)
+        box(g, 'metal', -0.098, 0.098, high, high + 0.014, z - 0.045, z + 0.045, bevel=0)
+
+
+@part('crane_trolley')
+def crane_trolley(g):
+    side = [(-0.24, 0.06), (-0.2, 0.02), (0.2, 0.02), (0.24, 0.06), (0.24, 0.3), (0.18, 0.34), (-0.18, 0.34),
+            (-0.24, 0.3)]
+    for s in (-1, 1):
+        sign = 'x' if s > 0 else '-x'
+        # A side plate outside the flange, two wheels inside it on the flange, their axle bolts and a brass plate.
+        prism(g, 'metal', side, 'x', *sorted((s * 0.092, s * 0.11)), bevel=0)
+        for z in (-0.17, 0.17):
+            lathe(g, 'steel', [(0, -0.016), (0.045, -0.016), (0.045, 0.016), (0, 0.016)], 8,
+                  (s * 0.053, WHEEL_Y, z), 'x', smooth=40)
+            stud(g, (s * 0.11, WHEEL_Y, z), sign, r=0.022, h=0.014)
+        decal(g, 'brass', (s * 0.1105, 0.17, 0), (s, 0, 0), (0, 1, 0), 0.14, 0.07)
+    box(g, 'metal', -0.092, 0.092, 0.1, 0.18, -0.17, 0.17, bevel=0, skip={'-x', '+x'})
+    # The hoist drum, low between the plates.
+    lathe(g, 'steel', [(0, -0.092), (0.072, -0.092), (0.072, -0.078), (0.058, -0.078), (0.058, 0.078), (0.072, 0.078),
+                       (0.072, 0.092), (0, 0.092)], 8, (0, 0.03, 0), 'x', smooth=30)
+    # The motor on one side, with cooling fins under it and an orange end, and the gearbox on the other.
+    box(g, 'metal', 0.11, 0.34, -0.02, 0.14, -0.1, 0.1, bevel=0.014, skip={'-x'})
+    for k in range(3):
+        box(g, 'steel', 0.14 + 0.065 * k, 0.175 + 0.065 * k, -0.036, -0.02, -0.085, 0.085, bevel=0, skip={'+y'})
+    lathe(g, 'orange', [(0.072, 0), (0.06, 0.03), (0, 0.042)], 10, (0.34, 0.06, 0), 'x', smooth=45)
+    box(g, 'metal', -0.25, -0.11, -0.01, 0.13, -0.08, 0.08, bevel=0.014, skip={'+x'})
+    # The lamp's seat.
+    lathe(g, 'steel', [(0.052, 0), (0.052, 0.012), (0.04, 0.012)], 8, (-0.18, -0.01, 0), '-y', smooth=30)
+
+
+def webbing(g, mat, path, across, width):
+    """A flat strap along `path`, its width running `across`: both its faces, as it is too thin to show an edge."""
+    half = Vector(across).normalized() * (width / 2)
+    for a, b in zip(path, path[1:]):
+        a, b = Vector(a), Vector(b)
+        normal = (b - a).cross(half).normalized()
+        for n in (normal, -normal):
+            quad(g, mat, a - half, b - half, b + half, a + half, n)
+
+
+@part('crane_load')
+def crane_load(g):
+    under, top = PALLET
+    # Two cables off the drum, the orange hook block and its hook.
+    for x in (-0.055, 0.055):
+        tube(g, 'steel', [(x, 0, 0), (x, -0.1, 0)], 0.008, 3, caps=False)
+    box(g, 'orange', -0.085, 0.085, -0.175, -0.095, -0.05, 0.05, bevel=0.016)
+    for s in (-1, 1):
+        stud(g, (0, -0.135, s * 0.05), 'z' if s > 0 else '-z', r=0.024, h=0.012)
+    tube(g, 'steel', [(0, -0.175, 0), (0, -0.19, 0), (0.018, -0.205, 0), (0, -0.222, 0), (-0.018, -0.21, 0)], 0.008, 4)
+    # A strap to each corner: out over the crate's lid to just past its edge, then down its side to a steel lug.
+    sx_, sz_ = SLING
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            x, z = sx * sx_, sz * sz_
+            webbing(g, 'orange', [(0, -0.2, 0), (x, -0.372, z), (x, top + 0.015, z)], (-z, 0, x), 0.042)
+            box(g, 'steel', x - 0.024, x + 0.024, top, top + 0.032, z - 0.024, z + 0.024, bevel=0, skip={'-y'})
+            stud(g, (x + sx * 0.024, top + 0.016, z), 'x' if sx > 0 else '-x', r=0.013, h=0.008)
+    # The pallet: a pale deck, three charcoal runners under it, four steel slats across those, and a brass plate.
+    box(g, 'paint', -0.575, 0.575, top - 0.023, top, -0.495, 0.495, bevel=0)
+    for c in (-0.44, 0, 0.44):
+        box(g, 'metal', -0.565, 0.565, under + 0.014, top - 0.023, c - 0.045, c + 0.045, bevel=0, skip={'+y'})
+    for x in (-0.47, -0.16, 0.16, 0.47):
+        # A slat's outline is (x, z), extruded upward; its ends are cut back at the corners.
+        prism(g, 'steel', octagon(0.055, 0.495, 0.02, x), 'y', under, under + 0.014, bevel=0, skip={'cap1'})
+    box(g, 'brass', -0.09, 0.09, under + 0.007, under + 0.014, -0.035, 0.035, bevel=0, skip={'+y'})
+    for x in (-0.07, 0.07):
+        stud(g, (x, under + 0.007, 0), '-y', r=0.012, h=0.006)
+
+
+@part('crane_beacon_state')
+def crane_beacon_state(g):
+    # A small dome under the gearbox, pointing down.
+    lathe(g, 'state', [(0.04, 0), (0.038, 0.022), (0.024, 0.042), (0, 0.05)], 8, (-0.18, -0.022, 0), '-y', smooth=70)
+
+
 # -------------------------------------------------------------------------------------------------------------- shading
 
 
@@ -2480,10 +2596,14 @@ def check_budgets(tris):
         ('control_plan_state', tris['control_plan_state'], 4),
         ('dock_frame', tris['dock_frame'], 320),
         ('dock_shell', tris['dock_shell'], 1150),
+        ('crane_rail', tris['crane_rail'], 260),
+        ('crane_trolley', tris['crane_trolley'], 520),
+        ('crane_load', tris['crane_load'], 420),
+        ('crane_beacon_state', tris['crane_beacon_state'], 60),
     ]
     grouped = ('door_', 'console_', 'node_', 'plate_', 'laser_post', 'laser_lens', 'decor_rack', 'decor_crate', 'decor_pipe',
                'decor_elbow', 'decor_canister', 'decor_bank', 'decor_tanks', 'decor_display', 'decor_cabinet',
-               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_')
+               'decor_bench_unit', 'trim_roundel', 'reactor_', 'clock_', 'window_', 'control_', 'dock_', 'crane_')
     rows += [(name, n, 350) for name, n in tris.items() if not name.startswith(grouped)]
     print('  per part: ' + ', '.join(f'{k} {v}' for k, v in tris.items()))
     over = []
@@ -2620,12 +2740,8 @@ DOCK_EYES = (('dock_front', (0, 0.3, 2.7), (0, -0.1, -0.5)), ('dock_aside', (-3.
              ('dock_empty', (-0.55, 0.3, 1.15), (-0.76, -0.12, -0.62)), ('dock_far', (1.0, 0.3, 7.5), (0, -0.2, -0.5)))
 
 
-def opening_views(out_dir, hw, hh, low, high, lamps, items, eyes):
-    """
-    Something in a hole in a wall as a player sees it, in perspective: a stand-in wall from `low` to `high` with a hole
-    `hw` by `hh` to each side of the middle, the parts in `items` behind it, and area lamps in place of the light the
-    game's own shader gives what is behind. `items` are objects placed already.
-    """
+def stage_only(items):
+    """Takes everything but `items` out of the render, which is a view in perspective from here on."""
     scene = bpy.context.scene
     # scene.objects, not the top collection: the sheets' floor plane lives in a child one and would hide the top.
     for obj in scene.objects:
@@ -2634,9 +2750,52 @@ def opening_views(out_dir, hw, hh, low, high, lamps, items, eyes):
     scene.render.resolution_x, scene.render.resolution_y = 960, 540
     scene.render.film_transparent = False
 
-    wall = bpy.data.materials.new('Preview_Wall')
-    wall.use_nodes = True
-    wall.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (0.62, 0.6, 0.56, 1)
+
+def plain_material(name, colour):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (*colour, 1)
+    return mat
+
+
+def area_lamp(name, colour, power, at, size, facing):
+    light = bpy.data.lights.new(name, 'AREA')
+    light.color, light.energy, light.size = colour, power, size
+    obj = bpy.data.objects.new(name, light)
+    obj.location = blender(Vector(at))
+    if facing:
+        obj.rotation_euler = (-blender(Vector(facing))).to_track_quat('Z', 'Y').to_euler()
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def shoot(out_dir, eyes):
+    """A render from each of `eyes` (name, from, toward), with the game's field of view."""
+    scene = bpy.context.scene
+    camera = bpy.data.objects.new('preview_cam', bpy.data.cameras.new('preview_cam'))
+    camera.data.type = 'PERSP'
+    camera.data.sensor_fit = 'VERTICAL'
+    camera.data.angle_y = math.radians(75)  # the game's field of view
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    for name, eye, target in eyes:
+        camera.location = blender(Vector(eye))
+        camera.rotation_euler = (blender(Vector(target)) - blender(Vector(eye))).to_track_quat('-Z', 'Y').to_euler()
+        scene.render.filepath = str(out_dir / f'{name}.png')
+        bpy.ops.render.render(write_still=True)
+        print(f'preview: {scene.render.filepath}')
+    bpy.data.objects.remove(camera, do_unlink=True)
+
+
+def opening_views(out_dir, hw, hh, low, high, lamps, items, eyes):
+    """
+    Something in a hole in a wall as a player sees it, in perspective: a stand-in wall from `low` to `high` with a hole
+    `hw` by `hh` to each side of the middle, the parts in `items` behind it, and area lamps in place of the light the
+    game's own shader gives what is behind. `items` are objects placed already.
+    """
+    scene = bpy.context.scene
+    stage_only(items)
+    wall = plain_material('Preview_Wall', (0.62, 0.6, 0.56))
     outer_x = 7.0
     points, faces = [], []
     for x0, x1, y0, y1 in ((-outer_x, -hw, low, high), (hw, outer_x, low, high), (-hw, hw, low, -hh), (-hw, hw, hh, high)):
@@ -2650,29 +2809,9 @@ def opening_views(out_dir, hw, hh, low, high, lamps, items, eyes):
 
     # The room's own sun, on the wall and the frame; what is behind the wall it cannot reach.
     extras = [stand_in, sun('preview_key', 2.2, (1.0, 0.94, 0.86), (-0.4, 0.5, 0.75), 30)]
-    for name, colour, power, at, size, facing in lamps:
-        light = bpy.data.lights.new(name, 'AREA')
-        light.color, light.energy, light.size = colour, power, size
-        obj = bpy.data.objects.new(name, light)
-        obj.location = blender(Vector(at))
-        if facing:
-            obj.rotation_euler = (-blender(Vector(facing))).to_track_quat('Z', 'Y').to_euler()
-        scene.collection.objects.link(obj)
-        extras.append(obj)
-
-    camera = bpy.data.objects.new('preview_cam', bpy.data.cameras.new('preview_cam'))
-    camera.data.type = 'PERSP'
-    camera.data.sensor_fit = 'VERTICAL'
-    camera.data.angle_y = math.radians(75)  # the game's field of view
-    scene.collection.objects.link(camera)
-    scene.camera = camera
-    for name, eye, target in eyes:
-        camera.location = blender(Vector(eye))
-        camera.rotation_euler = (blender(Vector(target)) - blender(Vector(eye))).to_track_quat('-Z', 'Y').to_euler()
-        scene.render.filepath = str(out_dir / f'{name}.png')
-        bpy.ops.render.render(write_still=True)
-        print(f'preview: {scene.render.filepath}')
-    for obj in (*extras, camera, *items):
+    extras += [area_lamp(*lamp) for lamp in lamps]
+    shoot(out_dir, eyes)
+    for obj in (*extras, *items):
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
@@ -2754,6 +2893,67 @@ def dock_views(out_dir, parts):
                   (f'dock_ring_{side}', colour, power * (0.45 if side > 0 else 0.1), (cx, 0.06, -0.93), 0.6, (0, 0, 1)),
                   (f'dock_top_{side}', colour, power * 0.3, (cx, 0.7, -0.7), 0.5, None)]
     opening_views(out_dir, DOCK_HW, DOCK_HH, -1.3, 2.6, lamps, items, DOCK_EYES)
+
+
+# Where the crane is seen from, in room 2's own space, the eye 1.6 m over the floor: coming in, from under the load, from
+# beside it, and at the beam's end over the pipes. The last is close to the trolley, to look its details over.
+CRANE_EYES = (('crane_enter', (0, 1.6, 7.0), (1.2, 3.5, 0.5)), ('crane_under', (1.6, 1.6, 1.25), (1.85, 4.2, 0.1)),
+              ('crane_aside', (-1.4, 1.6, 2.2), (1.85, 3.9, 0.0)), ('crane_wall', (0.4, 1.6, 0.4), (1.85, 4.5, -2.8)),
+              ('crane_close', (0.5, 3.5, 1.3), (1.85, 4.3, 0.0)))
+
+
+def crane_views(out_dir, parts):
+    """
+    The crane in a stand-in for room 2 (floor, walls, ceiling, its lamps, the cable tray beside the beam and the pipes
+    under its north end), the trolley at stop A.
+    """
+    scene = bpy.context.scene
+
+    def placed(name, at, **kw):
+        copy = parts[name].copy()
+        scene.collection.objects.link(copy)
+        copy.matrix_world = game_matrix(offset=at, **kw)
+        copy.hide_render = False
+        return copy
+
+    hung = (1.85, CRANE_PIVOT, 0.0)
+    # The crate as the game sets it down: its middle (0.275 m from its back) under the pivot, turned 12 degrees.
+    turn, off = math.radians(12), 0.275 * 1.4
+    stands = (1.85 - off * math.sin(turn), CRANE_PIVOT + PALLET[1], -off * math.cos(turn))
+    items = [placed('crane_rail', (1.85, 5.0, 2.5)), placed('crane_trolley', hung), placed('crane_load', hung),
+             placed('decor_crate', stands, spin=turn, scale=(1.4, 1.4, 1.4))]
+    beacon = placed('crane_beacon_state', hung)
+    beacon.data = beacon.data.copy()
+    beacon.data.materials.clear()
+    beacon.data.materials.append(glow_material('Preview_Beacon', (1.0, 0.45, 0.02), 1.5))
+    items.append(beacon)
+    stage_only(items)
+
+    def slab(x0, x1, y0, y1, z0, z1, material):
+        points = [blender(V(x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        mesh = bpy.data.meshes.new('preview_slab')
+        mesh.from_pydata(points, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+        mesh.materials.append(material)
+        obj = bpy.data.objects.new('preview_slab', mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    wall = plain_material('Preview_Room', (0.62, 0.6, 0.56))
+    floor = plain_material('Preview_Floor', (0.42, 0.42, 0.42))
+    dark = plain_material('Preview_Run', (0.05, 0.055, 0.07))
+    lamp = glow_material('Preview_Lamp', (1.0, 0.95, 0.9), 2.2)
+    stand = [slab(-8, 8, -0.1, 0, -3.2, 8.2, floor), slab(-8, 8, 5, 5.1, -3.2, 8.2, wall),
+             slab(-8, -1.2, 0, 5, -3.2, -2.8, wall), slab(1.2, 8, 0, 5, -3.2, -2.8, wall),
+             slab(-1.2, 1.2, 3.2, 5, -3.2, -2.8, wall), slab(-8, 8, 0, 5, 7.8, 8.2, wall),
+             slab(-8.2, -7.8, 0, 5, -3.2, 8.2, wall), slab(7.8, 8.2, 0, 5, -3.2, 8.2, wall),
+             slab(2.467, 2.867, 4.7, 4.765, -2.8, 7.8, dark), slab(-7.8, 7.8, 4.38, 4.52, -2.72, -2.58, dark),
+             slab(-7.8, 7.8, 4.19, 4.29, -2.69, -2.59, dark)]
+    stand += [slab(x - 1.2, x + 1.2, 4.944, 4.95, z - 0.6, z + 0.6, lamp) for x in (-5.333, 0, 5.333) for z in (-2, 2, 6)]
+    # What the floor throws back up, which is most of what the undersides are lit by.
+    stand.append(area_lamp('preview_bounce', (0.95, 0.95, 1.0), 90, (0.5, 0.05, 2.0), 6.0, (0, 1, 0)))
+    shoot(out_dir, CRANE_EYES)
+    for obj in (*stand, *items):
+        bpy.data.objects.remove(obj, do_unlink=True)
 
 
 def fittings():
@@ -2907,6 +3107,7 @@ def main():
         render_previews(preview, parts)
         window_views(preview, parts)
         dock_views(preview, parts)
+        crane_views(preview, parts)
     if over:
         print('FAIL over budget:', ', '.join(over))
         sys.exit(1)

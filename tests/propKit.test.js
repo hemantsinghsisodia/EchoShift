@@ -24,6 +24,7 @@ const PUZZLE_NODES = [
   'clock_case', 'clock_hand', 'clock_ring_state',
   'window_frame', 'control_room', 'control_chair', 'control_plan_state',
   'dock_frame', 'dock_shell',
+  'crane_rail', 'crane_trolley', 'crane_load', 'crane_beacon_state',
 ];
 
 const PROP_NODES = [
@@ -57,7 +58,7 @@ const boxOf = (name) => {
 
 describe('lab kit file', () => {
   it('stays small', () => {
-    expect(fs.statSync(FILE).size).toBeLessThan(1216 * 1024);
+    expect(fs.statSync(FILE).size).toBeLessThan(1264 * 1024);
   });
 
   it('has every part', () => {

@@ -143,6 +143,26 @@ html, body {
   text-shadow: 0 1px 2px rgba(2, 3, 8, 0.95), 0 0 8px rgba(2, 3, 8, 0.95), 0 0 18px rgba(2, 3, 8, 0.8);
 }
 
+/* How to get the fast graphics card (Windows only). It sits over the lit scene, so it carries its own dark backing. */
+.gpu-tip {
+  width: min(520px, calc(100vw - 32px));
+  padding: 10px 18px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #e6eefc;
+  background: rgba(8, 14, 34, 0.85);
+  border-left: 3px solid var(--blue);
+  border-right: 3px solid var(--blue);
+}
+.gpu-tip-title { margin-bottom: 4px; font-size: 12px; letter-spacing: 0.3em; color: #8fd0ff; }
+.gpu-tip p { margin: 0; }
+.gpu-tip-now { margin-top: 4px; font-family: var(--mono); font-size: 12px; color: #dbe7fb; }
+.gpu-tip-now b { color: #fff; }
+/* With the tip the column is taller: close it up on a low window, and drop the tip where even that is not enough. */
+@media (min-height: 600px) { .menu-inner:has(.gpu-tip:not(.hidden)) { gap: clamp(24px, 6vh, 48px); } }
+@media (max-height: 599px) { .gpu-tip { display: none; } }
+
 .btn {
   position: relative;
   font-family: var(--font);
@@ -595,10 +615,44 @@ body.touch #perf-overlay { top: 10px; max-width: 28vw; padding: 4px 6px; font-si
 .stats div:nth-child(4) { animation-delay: 0.45s; }
 .stats b { font-family: var(--mono); font-size: 18px; color: var(--blue); }
 
-#loading { background: #03040a; z-index: 40; }
+/* No fade in: it is what the page shows first. */
+#loading { flex-direction: column; gap: 16px; padding: 24px; text-align: center; background: #03040a; z-index: 40; animation: none; }
 .loading-text { letter-spacing: 0.5em; color: var(--blue); font-size: 14px; }
 .dots::after { content: ''; animation: dots 1.2s steps(4) infinite; }
 @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+.loading-progress { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.loading-bar {
+  position: relative;
+  width: min(420px, 70vw);
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(70, 168, 255, 0.18);
+}
+/* Both move by transform alone, which the compositor runs: they keep going while the game holds the main thread. */
+.loading-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--blue-dim), var(--blue) 60%, var(--purple));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.4s ease-out;
+}
+.loading-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-100%);
+  animation: loadingSweep 1.6s linear infinite;
+}
+@keyframes loadingSweep { to { transform: translateX(340%); } }
+.loading-percent, .loading-status, .loading-note { font-family: var(--mono); font-size: 12px; color: #dbe7fb; }
+.loading-status { letter-spacing: 0.24em; }
+.loading-note { color: #93a6c9; }
+@media (prefers-reduced-motion: reduce) { .loading-sweep { display: none; } }
 
 .timeline-editor {
   position: fixed;

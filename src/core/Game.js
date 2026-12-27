@@ -20,6 +20,10 @@ import { loadHunterModel } from '../render/HunterModel.js';
 import { loadLabSurfaces } from '../render/LabSurfaces.js';
 import { loadLabLight } from '../render/LabLight.js';
 import { loadLabKit } from '../render/LabDecor.js';
+import { finish, launch } from '../render/Warmup.js';
+import { LoadProgress } from './LoadProgress.js';
+import { LOAD_WEIGHTS, loadSequence } from './loadSequence.js';
+import { gpuName, isWindows, readGpu } from './gpu.js';
 import { AdaptiveQuality, renderScaleFor, resolveTier } from '../render/Quality.js';
 import { FrameStats, formatPerf } from '../ui/PerfStats.js';
 
@@ -32,11 +36,16 @@ const PERF_REFRESH_S = 0.25;
 /**
  * Top-level game: owns the simulation, renderer, audio and UI, and runs the state machine
  * menu -> briefing -> playing <-> paused -> ended -> (play again) playing.
+ * The constructor builds it and asks for the files; `load` waits for them and starts it.
  */
 export class Game {
   constructor(container) {
-    loadEchoModel();
-    loadHunterModel();
+    this.progress = new LoadProgress();
+    for (const [name, weight] of Object.entries(LOAD_WEIGHTS)) this.progress.add(name, weight);
+    const report = (name) => (fraction) => this.progress.set(name, fraction);
+    // Asked for first, so that the downloads start as early as they can.
+    const echo = loadEchoModel(report('echo'));
+    const hunter = loadHunterModel(report('hunter'));
     this.settings = loadSettings();
     this.bus = new EventBus();
     this.sim = new Simulation({ bus: this.bus });
@@ -54,15 +63,14 @@ export class Game {
     });
     const quality = this.tier.legacy;
     this.view = new SceneView(this.sim, this.renderer, quality);
-    loadLabSurfaces(quality, this.tier.anisotropy).then((pack) => {
-      if (pack) this.view.applySurfaces(pack);
-    });
-    loadLabLight(this.sim.rooms, this.sim.corridors).then((map) => {
-      if (map) this.view.applyLight(map);
-    });
-    loadLabKit().then((gltf) => {
-      if (gltf) this.view.setDecor(gltf, quality);
-    });
+    /** Each file's arrival, applied to the view as it comes: load() waits for them all. */
+    this.files = [
+      this.loadFile('echo', echo),
+      this.loadFile('hunter', hunter),
+      this.loadFile('surfaces', loadLabSurfaces(quality, this.tier.anisotropy, report('surfaces')), (pack) => this.view.applySurfaces(pack)),
+      this.loadFile('light', loadLabLight(this.sim.rooms, this.sim.corridors, { onProgress: report('light') }), (map) => this.view.applyLight(map)),
+      this.loadFile('kit', loadLabKit(report('kit')), (gltf) => this.view.setDecor(gltf, quality)),
+    ];
     this.audio = new AudioManager(this.settings);
     this.input = new Input(this.renderer.canvas, this.settings);
     this.ui = new UI(this.settings, {
@@ -134,8 +142,72 @@ export class Game {
       if (this.state === 'playing' && !this.input.locked) this.input.requestLock();
     });
     this.bindSimEvents();
-    this.ui.show('menu');
-    this.loop.start();
+    this.ui.gpuTip(isWindows(), gpuName(readGpu(this.renderer.renderer.getContext())));
+  }
+
+  // ---------- loading ----------
+
+  /** Applies one file when it arrives, however late. A failure leaves the game without that file, not without the rest. */
+  loadFile(name, loading, apply) {
+    return loading
+      .then((file) => {
+        if (file) apply?.(file);
+      })
+      .catch((error) => console.error(`[load] ${name}:`, error))
+      .finally(() => this.progress.done(name));
+  }
+
+  /**
+   * Gets everything ready behind the loading screen, then shows the menu and starts the loop: the files, their shader
+   * programs (built side by side) and one drawn frame, so that the first frames on screen do not freeze the page.
+   * `onProgress(value, stage)`: 0..1, and 'files' or 'graphics'. A missing file or a failed step does not reject.
+   */
+  load(onProgress) {
+    const progress = this.progress;
+    let stage = 'files';
+    progress.onChange = (value) => onProgress?.(value, stage);
+    progress.onChange(progress.value);
+    return loadSequence({
+      files: Promise.all(this.files),
+      progress,
+      stage: (next) => {
+        stage = next;
+        progress.onChange(progress.value);
+      },
+      compile: (report) => this.compileShaders(report),
+      draw: () => this.drawFirstFrame(),
+      start: () => {
+        this.ui.show('menu');
+        this.loop.start();
+      },
+    });
+  }
+
+  /** Hands every shader program to the driver and waits for them, while the loading screen keeps painting. */
+  async compileShaders(report) {
+    const renderer = this.renderer.renderer;
+    const extras = [];
+    try {
+      this.view.adoptModels();
+      extras.push(this.view.warmEcho());
+    } catch (error) {
+      console.error(error);
+    }
+    launch({ renderer, composer: this.renderer.post.composer, scene: this.view.scene, camera: this.view.camera, extras, masks: this.view.godRayMeshes });
+    report(0.1);
+    await finish(renderer, { onProgress: (done, total) => report(0.1 + 0.9 * (done / total)) });
+  }
+
+  /** Under the loading screen: the whole lab once (see drawEverything), then the menu's own first frame. */
+  drawFirstFrame() {
+    try {
+      this.view.drawEverything();
+    } catch (error) {
+      console.error(error);
+    }
+    // No time passes: adaptive quality and the simulation's clock start with the loop.
+    this.render(1, 0);
+    this.syncPerf();
   }
 
   // ---------- state machine ----------

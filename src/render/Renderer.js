@@ -174,6 +174,17 @@ export class Renderer {
     this.post.render(dt);
   }
 
+  /** Builds the programs of an object that is not in the scene, as if it were, for the buffer the scene is drawn into. */
+  compileAside(object) {
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.post.composer.inputBuffer);
+    try {
+      this.renderer.compile(object, this.camera, this.scene);
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+  }
+
   get info() {
     return this.renderer.info;
   }

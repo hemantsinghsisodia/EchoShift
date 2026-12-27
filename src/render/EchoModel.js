@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { downloadProgress } from '../core/LoadProgress.js';
 
 /** Metres per unit of echo.glb. A constant, so reshaping the suit never changes the stride. */
 export const ECHO_SCALE = 1.75 / 4.8966;
@@ -14,9 +15,9 @@ let pending = null;
 
 /**
  * Loads the Echo once: its suit on the CC0 Quaternius skeleton and clips. The game keeps the
- * procedural body until this resolves, and if the file fails to load.
+ * procedural body until this resolves, and if the file fails to load. `onProgress(fraction)` follows the download.
  */
-export function loadEchoModel() {
+export function loadEchoModel(onProgress) {
   if (template) return Promise.resolve(true);
   if (pending) return pending;
   pending = new Promise((resolve) => {
@@ -32,7 +33,7 @@ export function loadEchoModel() {
         };
         resolve(true);
       },
-      undefined,
+      downloadProgress(onProgress),
       () => resolve(false),
     );
   });

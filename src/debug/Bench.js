@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TIERS, TIER_ORDER } from '../render/Quality.js';
 import { GpuProfiler, ROOT_SECTION, estimateFps } from './GpuProfiler.js';
+import { readGpu } from '../core/gpu.js';
 
 /**
  * One-click performance bench behind `__echoDebug.bench()`. For each requested room it measures
@@ -94,11 +95,6 @@ const yieldTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
-function gpuName(gl) {
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
-  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-}
-
 /**
  * Run the bench. `hooks` = { game, ensurePlaying(), gotoRoom(n) }.
  * Options: frames (measured per config, 60), warmup (12), rooms (array of 1-based rooms; default the current one),
@@ -128,7 +124,7 @@ export async function runBench(hooks, opts = {}) {
   const meta = () => {
     const size = webgl.getDrawingBufferSize(new THREE.Vector2());
     return {
-      gpu: gpuName(gl),
+      gpu: readGpu(gl),
       timing: profiler.mode,
       timingNote:
         profiler.mode === 'timer-query'

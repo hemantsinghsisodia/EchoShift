@@ -119,20 +119,25 @@ export function useLabLight(uniforms, map) {
 
 /**
  * Fetch and unpack the baked light. Resolves to null, leaving the light neutral, if this browser cannot unpack it, the
- * file cannot be had, or it was baked from other rooms than these.
+ * file cannot be had, or it was baked from other rooms than these. `onProgress(fraction)` follows the steps.
  */
-export function loadLabLight(rooms, corridors, { url = `${import.meta.env.BASE_URL}light/lab_light.bin`, fetcher = (from) => fetch(from) } = {}) {
+export function loadLabLight(rooms, corridors, { url = `${import.meta.env.BASE_URL}light/lab_light.bin`, fetcher = (from) => fetch(from), onProgress } = {}) {
   if (typeof DecompressionStream === 'undefined') return Promise.resolve(null);
   // Taken now, before play can have touched anything.
   const expected = lightFingerprint(rooms, corridors);
   return fetcher(url)
     .then((response) => {
       if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      onProgress?.(0.3);
       return response.arrayBuffer();
     })
-    .then(decodeLight)
+    .then((buffer) => {
+      onProgress?.(0.7);
+      return decodeLight(buffer);
+    })
     .then((map) => {
       if (map.fingerprint !== expected) throw new Error('baked from other rooms: run tools/bake_light.mjs');
+      onProgress?.(1);
       return map;
     })
     .catch((error) => {

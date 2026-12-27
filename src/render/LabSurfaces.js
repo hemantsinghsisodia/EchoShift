@@ -40,17 +40,23 @@ function loadTexture(url, srgb, anisotropy) {
 /**
  * Loads the baked floor, wall, ceiling and plate sets. `quality` 'low' uses the 512 maps; `anisotropy` is the tier's filtering level
  * (8x on every surface map is a visible share of the frame on an integrated GPU, the grazing floor angles cost most).
- * Resolves to null if any file fails, so the flat panel materials stay in place.
+ * Resolves to null if any file fails, so the flat panel materials stay in place. `onProgress(fraction)` counts the maps.
  */
-export function loadLabSurfaces(quality = 'high', anisotropy = quality === 'low' ? 2 : 8) {
+export function loadLabSurfaces(quality = 'high', anisotropy = quality === 'low' ? 2 : 8, onProgress) {
   const size = quality === 'low' ? '512' : '1k';
   const base = import.meta.env.BASE_URL;
   const jobs = [];
+  let arrived = 0;
   for (const [kind, maps] of Object.entries(KINDS)) {
     for (const map of maps) {
       const srgb = map === 'albedo';
       const url = `${base}textures/${kind}_${map}_${size}.webp`;
-      jobs.push(loadTexture(url, srgb, anisotropy).then((tex) => [kind, map, tex]));
+      jobs.push(
+        loadTexture(url, srgb, anisotropy).then((tex) => {
+          onProgress?.(++arrived / jobs.length);
+          return [kind, map, tex];
+        }),
+      );
     }
   }
   return Promise.all(jobs)

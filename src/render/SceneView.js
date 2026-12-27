@@ -39,6 +39,9 @@ const ECHO_VIOLET = 0x8b4dff;
 /** Exposure multiplier in the escape chamber, so the surface-light climax reads brighter than the lab. */
 export const ESCAPE_EXPOSURE = 1.1;
 
+/** What the warm Echo's view (see warmEcho) reads of an Echo. */
+const WARM_ECHO = { serial: 1, yaw: 0, lastSwapTick: -Infinity, replayTick: 0, pos: { x: 0, y: 0, z: 0 } };
+
 /**
  * Whether any glass can be seen from room `current`: its own, or a neighbour's through the door between the two while
  * that door is not fully closed. Each such door is the exit of the earlier room (later rooms have no entry door).
@@ -243,6 +246,9 @@ export class SceneView {
     this.particles.setLit(tier.atmosphere);
     for (const view of this.hunterViews) view?.applyTier(tier);
     for (const views of this.views) for (const view of views) view.applyTier?.(tier);
+    // Shadows going on or off is part of every program: the warm Echo takes the new ones, or Echoes would again build
+    // theirs each time.
+    if (this.warm) this.renderer.compileAside(this.warm.group);
   }
 
   distToPlayer(p) {
@@ -354,6 +360,54 @@ export class SceneView {
       }
     });
     if (this.visibleRoom >= 0) this.dustCones = this.conesIn(this.visibleRoom);
+  }
+
+  /**
+   * An Echo that is never shown, kept for the page's life, so that its programs are built while the game loads and stay
+   * built: three frees a program with the last material that uses it, and each Echo that spawned after the last one had
+   * gone would build its own again. Call it once echo.glb is in: the stand-in body is drawn with other programs.
+   */
+  warmEcho() {
+    this.warm ??= new EchoView(WARM_ECHO, this.geos, { quality: this.quality });
+    return this.warm.group;
+  }
+
+  /** Gives every Hunter its model now, not when its room comes near, so that the load compiles its programs. */
+  adoptModels() {
+    for (const view of this.hunterViews) view?.adopt();
+    for (const views of this.views) for (const view of views) view.adopt?.();
+  }
+
+  /**
+   * Draws the whole lab once, behind the loading screen: every room, nothing culled. It sends the shapes and textures of
+   * the rooms still to come to the GPU, and builds the shadow-map programs, which compile() does not reach.
+   */
+  drawEverything() {
+    // The warm Echo's shadow casters, by stand-ins: it is never in the scene itself.
+    const casters = (this.warm?.casters ?? []).map((part) => {
+      const mesh = new (part.isSkinnedMesh ? THREE.SkinnedMesh : THREE.Mesh)(part.geometry, part.material);
+      if (part.isSkinnedMesh) mesh.bind(part.skeleton, part.bindMatrix);
+      mesh.castShadow = true;
+      return mesh;
+    });
+    for (const mesh of casters) this.scene.add(mesh);
+    const was = [];
+    this.scene.traverse((o) => {
+      // The lights stay as the tier set them: how many there are is part of every program.
+      if (o.isLight) return;
+      was.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    try {
+      this.renderer.render(0);
+    } finally {
+      for (const [o, visible, culled] of was) {
+        o.visible = visible;
+        o.frustumCulled = culled;
+      }
+      for (const mesh of casters) this.scene.remove(mesh);
+    }
   }
 
   clearEchoViews() {

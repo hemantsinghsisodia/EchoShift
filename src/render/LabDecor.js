@@ -6,6 +6,7 @@ import { createPropKit, createKitMaterial } from './PropKit.js';
 import { planFittings, smallRng, themeOf } from './RoomFittings.js';
 import { buildRunGeometry } from './FittingRuns.js';
 import { COLORS, DOOR_WIDTH } from '../core/config.js';
+import { downloadProgress } from '../core/LoadProgress.js';
 
 /**
  * Placement data for the decoration kit. Geometry lives in lab_kit.glb; planning never loads it. `bottom` and `top`
@@ -233,8 +234,8 @@ export function contactBoxes(rooms) {
 let kitPromise = null;
 let kitGltf = null;
 
-/** Loads the decoration kit. Resolves to null when the file is missing. */
-export function loadLabKit() {
+/** Loads the decoration kit. Resolves to null when the file is missing. `onProgress(fraction)` follows the download. */
+export function loadLabKit(onProgress) {
   if (kitGltf) return Promise.resolve(kitGltf);
   if (kitPromise) return kitPromise;
   kitPromise = new Promise((resolve) => {
@@ -245,7 +246,7 @@ export function loadLabKit() {
         kitGltf = gltf;
         resolve(gltf);
       },
-      undefined,
+      downloadProgress(onProgress),
       () => resolve(null),
     );
   });

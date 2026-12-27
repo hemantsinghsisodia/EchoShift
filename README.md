@@ -34,6 +34,12 @@ npm run preview    # serve the production build locally
 
 In Windows PowerShell 5.1, chain commands with `;` instead of `&&` (for example `npm install; npm run dev`).
 
+## Loading
+
+The loading screen stays up, with a progress bar, until the game can draw without freezing. It waits for the files (models, textures, baked light), then has the browser build every shader program side by side (`KHR_parallel_shader_compile`, `render/Warmup.js`), draws the whole lab once behind the screen so that the rooms still to come are on the graphics card, and only then shows the menu and starts the game. An Echo that is never shown keeps the Echo's programs built, so that spawning one does not freeze the game. The first visit takes the longest: later ones are quicker when the browser has cached the files and compiled shaders. If nothing more arrives from a file for 20 seconds the game starts without it and applies it when it comes.
+
+On Windows the main menu also says how to put the browser on the fast graphics card (Settings > System > Display > Graphics), and which card it is running on now.
+
 ## Controls
 
 | Key | Action |
@@ -163,16 +169,16 @@ Bake the light again after any change to a room's walls, blocks, floors or ceili
 ```
 src/
   main.js                 entry point
-  core/                   Game (state machine), Simulation (headless 60 Hz), FixedLoop, Input, EventBus, Stats, config
+  core/                   Game (state machine), loadSequence + LoadProgress (the order and the bar of the load), gpu (which card it runs on), Simulation (headless 60 Hz), FixedLoop, Input, EventBus, Stats, config
   physics/                AABB collision (circle vs box, ground/ceiling probes), PhysicsWorld
   player/                 Player controller, interaction targeting
   echo/                   EchoRecorder, EchoTrack (interpolation), Echo (replay), EchoManager, EchoView + EchoMaterial (hologram shader)
   puzzle/                 Logic expressions (all/any/not/count/sync/latch), Puzzle, Room, RoomManager, LabLayout
   objects/                PressurePlate, Switch, TimedButton, Door, MovingPlatform, Laser, EnergyNode, Trigger
   rooms/                  room01..room08 + escape chamber (declarative configs) and helpers
-  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), LabLight (loads the baked light and reads it in the shaders), LightFile (the baked light's file and the maths shared with the baker), LightBake (the baker itself, used by the tool and the tests and not shipped with the game), GlowMap (coloured light around lasers, plates and nodes), Coolant (the liquid in the pits and the light it throws), FloorWear (dull patches and scuffs), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, WallPlates (the walls' plate layout and shader), WallSteel (rails, posts, skirting, cornice), RoomTrim (brass studs, clamps, roundels, brackets), Conduits (where the floor wires run), RoomKeepOuts (what every room leaves clear), RoomFittings (where the equipment, pipes and trays go), FittingRuns (the pipes' and trays' geometry), LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, ReactorView (room 8's machine), ClockView (room 4's wall clock), ControlRoomView (room 1's window and the control room behind it), HunterDockView (room 6's Hunter dock; HunterDock is its sizes), CraneView (room 2's crane), WallFanView (room 5's ventilation fan; WallFan is its sizes and the hole), VaultView (room 3's vault door), TriadView (room 7's emblem of rings), SkylightView (room 9's skylight; Skylight is its sizes and the hole in the ceiling), EscapeLook (the look up at it), LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
+  render/                 Renderer, Quality (graphics tiers), PostFX + PostEffects (bloom, SSAO, tone map, grade), Warmup (builds the shader programs while loading), SceneView, Materials, LabSurfaces (texture maps), LabMap (contact shading and lamp reflections), LabLight (loads the baked light and reads it in the shaders), LightFile (the baked light's file and the maths shared with the baker), LightBake (the baker itself, used by the tool and the tests and not shipped with the game), GlowMap (coloured light around lasers, plates and nodes), Coolant (the liquid in the pits and the light it throws), FloorWear (dull patches and scuffs), FloorReflector (Ultra planar reflection), LineWiden (sub-pixel line fade), EnergyMaterials, EchoModel (rigged character), HunterView (HunterModel, HunterPose, HunterMaterial), RoomBuilder (instanced geometry), CeilingPanels, WallPlates (the walls' plate layout and shader), WallSteel (rails, posts, skirting, cornice), RoomTrim (brass studs, clamps, roundels, brackets), Conduits (where the floor wires run), RoomKeepOuts (what every room leaves clear), RoomFittings (where the equipment, pipes and trays go), FittingRuns (the pipes' and trays' geometry), LabDecor, PropKit (the lab kit's shared material), ObjectViews + LaserViews + EnergyViews, ReactorView (room 8's machine), ClockView (room 4's wall clock), ControlRoomView (room 1's window and the control room behind it), HunterDockView (room 6's Hunter dock; HunterDock is its sizes), CraneView (room 2's crane), WallFanView (room 5's ventilation fan; WallFan is its sizes and the hole), VaultView (room 3's vault door), TriadView (room 7's emblem of rings), SkylightView (room 9's skylight; Skylight is its sizes and the hole in the ceiling), EscapeLook (the look up at it), LightRig, LabEnvironment, LightCones, HeightFog, GodRaySources, Particles, CameraShake, EndingFX
   audio/                  AudioManager, MusicSequencer, Synth (procedural Web Audio)
-  ui/                     UI (menus, HUD), Settings (localStorage), Tutorial
+  ui/                     UI (menus, HUD), LoadingScreen, Settings (localStorage), Tutorial
   debug/                  Autopilot, scripted solutions, DebugHooks
 tests/                    Vitest suites
 public/                   models, baked textures and baked light

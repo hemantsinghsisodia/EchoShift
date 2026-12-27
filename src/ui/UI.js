@@ -73,6 +73,16 @@ export class UI {
     this.perfText = ['perf-fps', 'perf-tier', 'perf-res'].map((id) => $(id).appendChild(document.createTextNode('')));
   }
 
+  /**
+   * The menu's tip on picking the fast graphics card, on Windows only, where a browser is often left on the power-saving
+   * one. `name` is the card in use, or '' when the browser does not say.
+   */
+  gpuTip(show, name) {
+    $('gpu-tip').classList.toggle('hidden', !show);
+    $('gpu-now').classList.toggle('hidden', !name);
+    $('gpu-name').textContent = name;
+  }
+
   onAction(action) {
     if (action === 'guide-steps') return this.showPauseSteps();
     if (action === 'howto') return this.show('howto');

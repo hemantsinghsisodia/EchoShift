@@ -107,7 +107,7 @@
     <div id="fade"></div>
 
     <!-- Main menu -->
-    <div id="menu" class="screen">
+    <div id="menu" class="screen hidden">
       <div class="menu-bg-grid"></div>
       <div class="menu-inner">
         <div class="logo">
@@ -119,6 +119,12 @@
           <button class="btn" data-action="howto">HOW TO PLAY</button>
           <button class="btn" data-action="settings">SETTINGS</button>
         </nav>
+        <!-- Shown on Windows only (see UI.gpuTip). -->
+        <aside id="gpu-tip" class="gpu-tip hidden">
+          <div class="gpu-tip-title">MORE FRAMES PER SECOND</div>
+          <p>In Windows, open Settings › System › Display › Graphics, add your browser, set it to High performance, then restart the browser.</p>
+          <p id="gpu-now" class="gpu-tip-now hidden">NOW RUNNING ON: <b id="gpu-name"></b></p>
+        </aside>
         <div class="menu-foot">SUBJECT 07 // TEMPORAL CONTAINMENT LAB // SECTOR E</div>
       </div>
     </div>
@@ -271,7 +277,19 @@
       </div>
     </div>
 
-    <div id="loading" class="screen"><div class="loading-text">INITIALISING LAB<span class="dots"></span></div></div>
+    <!-- Up from the first paint, before any script: the game takes it down once it can draw without freezing. -->
+    <div id="loading" class="screen">
+      <div class="loading-text">INITIALISING LAB<span class="dots"></span></div>
+      <div class="loading-progress">
+        <div class="loading-bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="loading-fill"></div>
+          <div class="loading-sweep"></div>
+        </div>
+        <div class="loading-percent">0%</div>
+      </div>
+      <div class="loading-status" aria-live="polite">DOWNLOADING THE LAB</div>
+      <div class="loading-note">The first visit takes the longest.</div>
+    </div>
 
     <div id="rotate-overlay">
       <div class="panel dialog narrow">

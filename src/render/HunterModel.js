@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { downloadProgress } from '../core/LoadProgress.js';
 
 /**
  * hunter.glb (tools/build_hunter.py) as one skinned mesh: every node of the file is a bone, and each vertex follows
@@ -28,8 +29,11 @@ const SHUTTER_SHRINK = 0.5;
 let template = null;
 let pending = null;
 
-/** Loads the model once. The view keeps its plain shape until this resolves, and if the file fails to load. */
-export function loadHunterModel() {
+/**
+ * Loads the model once. The view keeps its plain shape until this resolves, and if the file fails to load.
+ * `onProgress(fraction)` follows the download.
+ */
+export function loadHunterModel(onProgress) {
   if (template) return Promise.resolve(true);
   if (pending) return pending;
   pending = new Promise((resolve) => {
@@ -43,7 +47,7 @@ export function loadHunterModel() {
         }
         resolve(template !== null);
       },
-      undefined,
+      downloadProgress(onProgress),
       () => resolve(false),
     );
   });
